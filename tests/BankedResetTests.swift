@@ -45,7 +45,10 @@ struct BankedResetTests {
         let telemetry = readTelemetry(now: Date())
         check(telemetry.quota != nil, "Fixture supplied live weekly quota")
         let expected = ProcessInfo.processInfo.environment["TICKER_EXPECT_BANKED"]
-        check(telemetry.bankedResets?.availableCount == expected.flatMap { Int64($0) }, "Live result reaches telemetry without a disk fallback")
+        let count = expected.flatMap { Int64($0) }
+        check(telemetry.bankedResets?.availableCount == count, "Live result reaches telemetry without a disk fallback")
+        let expiry = (count ?? 0) > 0 ? telemetry.quota?.resetsAt : nil
+        check(telemetry.bankedResets?.earliestExpiry == expiry, "Live earliest expiry arrives separately from the quota")
         print("Banked reset parser and live-reader checks passed")
     }
 
