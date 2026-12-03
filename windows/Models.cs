@@ -9,7 +9,7 @@ internal sealed record ModelOption(string Id, string Name, IReadOnlyList<string>
 internal sealed record Activity(DateTimeOffset ObservedAt, string? Model, string? Effort, int Turns, long Tokens);
 internal sealed record Telemetry(
     QuotaSample? Quota, QuotaSample? ShortQuota, IReadOnlyList<QuotaSample> History,
-    Activity? Activity, IReadOnlyList<ModelOption> Models, string Source, string? Error);
+    Activity? Activity, IReadOnlyList<ModelOption> Models, string Source, string? Error, BankedResets? BankedResets = null);
 
 internal sealed record SessionTemplate(Guid Id, string Name, int StartMinute, int EndMinute);
 
@@ -149,6 +149,7 @@ internal sealed record DashboardData(
     BudgetWarning? Warning)
 {
     public SessionQuotaDelta? SessionDelta { get; init; }
+    public BankedResets? BankedResets { get; init; }
     public bool ShowsRecommendation { get; init; }
 }
 

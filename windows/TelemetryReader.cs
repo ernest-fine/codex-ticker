@@ -89,7 +89,7 @@ internal sealed class TelemetryReader
         string? error = weekly is null
             ? "No current weekly limit has been observed. It will appear after Codex reports your account usage."
             : null;
-        return new Telemetry(weekly, shortQuota, history, RecentActivity(rollouts, now), models, source, error);
+        return new Telemetry(weekly, shortQuota, history, RecentActivity(rollouts, now), models, source, error, live?.BankedResets);
     }
 
     private static QuotaSample? LatestQuota(IEnumerable<QuotaSample> samples, DateTimeOffset now, bool weekly) =>
@@ -471,6 +471,7 @@ internal sealed class TelemetryReader
         Task stderr = DrainErrorsAsync(process.StandardError.BaseStream, cancellationToken);
         var quotas = new List<QuotaSample>();
         var models = new List<ModelOption>();
+        BankedResets? bankedResets = null;
         try
         {
             var reader = new RpcLineReader(process.StandardOutput);
@@ -504,11 +505,13 @@ internal sealed class TelemetryReader
                     }
                     else if (id == 2 && expected.Remove(2))
                     {
+                        DateTimeOffset observedAt = DateTimeOffset.UtcNow;
+                        bankedResets = BankedResets.Read(result, observedAt);
                         JsonElement snapshot = Property(Property(result, "rateLimitsByLimitId"), "codex");
                         if (snapshot.ValueKind != JsonValueKind.Object)
                             snapshot = Property(result, "rateLimits");
                         if (Text(snapshot, "limitId") is null or "codex")
-                            ReadWindows(snapshot, DateTimeOffset.UtcNow, "usedPercent",
+                            ReadWindows(snapshot, observedAt, "usedPercent",
                                 "windowDurationMins", "resetsAt", quotas);
                     }
                     else if (id == 3 && expected.Remove(3))
@@ -537,7 +540,7 @@ internal sealed class TelemetryReader
         {
             // The child may exit while the parent is writing or reading.
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && quotas.Count + models.Count > 0)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && (quotas.Count + models.Count > 0 || bankedResets is not null))
         {
             // Retain a complete quota or model response already collected before the deadline.
         }
@@ -563,7 +566,7 @@ internal sealed class TelemetryReader
             }
         }
 
-        return quotas.Count + models.Count == 0 ? null : new LiveTelemetry(quotas, models);
+        return quotas.Count + models.Count == 0 && bankedResets is null ? null : new LiveTelemetry(quotas, models, bankedResets);
     }
 
     private static async Task SendAsync(StreamWriter writer, string line, CancellationToken cancellationToken)
@@ -669,7 +672,7 @@ internal sealed class TelemetryReader
     private sealed record CachedCatalog(FileStamp Stamp, IReadOnlyList<ModelOption> Models);
     private sealed record Turn(string Id, DateTimeOffset At, string Model, string? Effort);
     private sealed record Usage(string Id, DateTimeOffset At, long Tokens);
-    private sealed record LiveTelemetry(IReadOnlyList<QuotaSample> Quotas, IReadOnlyList<ModelOption> Models);
+    private sealed record LiveTelemetry(IReadOnlyList<QuotaSample> Quotas, IReadOnlyList<ModelOption> Models, BankedResets? BankedResets);
 
     private sealed class Rollout
     {

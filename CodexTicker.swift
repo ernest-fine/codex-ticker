@@ -170,7 +170,7 @@ final class TrackerStore: ObservableObject {
                 quota: quota, shortQuota: result.shortQuota, history: result.history,
                 activity: result.activity, models: result.models,
                 source: result.quota == nil && savedQuota != nil ? "Last saved account reading" : result.source,
-                error: result.error
+                error: result.error, bankedResets: result.bankedResets
             )
             if let quota {
                 let candidates = history + result.history + [quota]

@@ -1,3 +1,4 @@
+import CoreFoundation
 import Darwin
 import Foundation
 
@@ -39,6 +40,35 @@ struct Activity: Sendable {
     let tokens: Int
 }
 
+struct BankedResets: Equatable, Sendable {
+    let availableCount: Int64
+    let earliestExpiry: Date?
+    let observedAt: Date
+
+    static func read(_ response: [String: Any], at now: Date) -> Self? {
+        guard let summary = response["rateLimitResetCredits"] as? [String: Any],
+              let count = integer(summary["availableCount"]), count >= 0 else { return nil }
+        // The returned detail rows can be capped. Only the summary supplies the count.
+        let rows = summary["credits"] as? [Any] ?? []
+        let expiry: Date? = count == 0 ? nil : rows.compactMap { item -> Date? in
+            guard let row = item as? [String: Any], row["status"] as? String == "available",
+                  let seconds = integer(row["expiresAt"]), (1...253402300799).contains(seconds) else { return nil }
+            let expiry = Date(timeIntervalSince1970: Double(seconds))
+            return expiry > now ? expiry : nil
+        }.min()
+        return Self(availableCount: count, earliestExpiry: expiry, observedAt: now)
+    }
+
+    func isCurrent(at now: Date) -> Bool {
+        (0...180).contains(now.timeIntervalSince(observedAt)) && (earliestExpiry.map { now < $0 } ?? true)
+    }
+
+    private static func integer(_ value: Any?) -> Int64? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return Int64(number.stringValue)
+    }
+}
+
 struct Telemetry: Sendable {
     let quota: QuotaSample?
     let shortQuota: QuotaSample?
@@ -47,6 +77,7 @@ struct Telemetry: Sendable {
     let models: [ModelOption]
     let source: String
     let error: String?
+    var bankedResets: BankedResets? = nil
 }
 
 func readTelemetry(now: Date, force: Bool = false) -> Telemetry {
@@ -181,9 +212,7 @@ private final class TelemetryReader: @unchecked Sendable {
         let refreshInterval: TimeInterval = force ? 15 : 110
         if current.timeIntervalSince(lastLiveAttempt) >= refreshInterval {
             lastLiveAttempt = current
-            if let binary = codexBinary() {
-                live = AppServerRead.fetch(binary: binary)
-            }
+            live = codexBinary().flatMap { AppServerRead.fetch(binary: $0) }
         }
 
         let rollouts = recentRollouts(now: now)
@@ -208,7 +237,7 @@ private final class TelemetryReader: @unchecked Sendable {
             quota: quota, shortQuota: shortQuota, history: history,
             activity: recentActivity(in: rollouts, now: now),
             models: models.isEmpty ? modelsFromDisk() : ModelOption.enrichFastSupport(models, from: modelsFromDisk()),
-            source: source, error: error
+            source: source, error: error, bankedResets: live?.bankedResets
         )
     }
 
@@ -411,6 +440,7 @@ private func makeSample(date: Date, percent: Double?, minutes: Int?, resets: Dou
 private struct LiveTelemetry {
     let quotas: [QuotaSample]
     let models: [ModelOption]
+    let bankedResets: BankedResets?
 }
 
 /// Short-lived stdio client for the two read-only Codex App Server requests.
@@ -421,6 +451,7 @@ private final class AppServerRead: @unchecked Sendable {
     private var buffer = Data()
     private var quotas: [QuotaSample] = []
     private var models: [ModelOption] = []
+    private var bankedResets: BankedResets?
     private var outstanding: Set<Int> = [2, 3]
     private var active = true
 
@@ -492,7 +523,10 @@ private final class AppServerRead: @unchecked Sendable {
                 send(["id": 3, "method": "model/list", "params": ["includeHidden": false]])
             case 2, 3:
                 if let result {
-                    if id == 2 { quotas = parseQuotas(result) }
+                    if id == 2 {
+                        quotas = parseQuotas(result)
+                        bankedResets = BankedResets.read(result, at: Date())
+                    }
                     if id == 3 { models = parseModels(result) }
                 }
                 outstanding.remove(id)
@@ -508,8 +542,8 @@ private final class AppServerRead: @unchecked Sendable {
         defer { lock.unlock() }
         active = false
         try? writer.close()
-        guard !quotas.isEmpty || !models.isEmpty else { return nil }
-        return LiveTelemetry(quotas: quotas, models: models)
+        guard !quotas.isEmpty || !models.isEmpty || bankedResets != nil else { return nil }
+        return LiveTelemetry(quotas: quotas, models: models, bankedResets: bankedResets)
     }
 
     private func send(_ message: [String: Any]) {
