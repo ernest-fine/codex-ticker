@@ -29,7 +29,7 @@ jobs:
             Controls.swift MenuBarStatus.swift Pacing.swift ScheduleEditor.swift Telemetry.swift -o "$intel"
           lipo -create "$exe" "$intel" -output "$universal"
           install -m 755 "$universal" "$exe"
-          lipo -verify_arch arm64 x86_64 "$exe"
+          lipo "$exe" -verify_arch arm64 x86_64
           codesign --force --sign - --timestamp=none "$app"
           codesign --verify --deep --strict "$app"
           mkdir -p "$RUNNER_TEMP/ticker-download"
