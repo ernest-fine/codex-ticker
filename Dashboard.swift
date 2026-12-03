@@ -29,6 +29,7 @@ struct DashboardData {
     var isDemo: Bool
     var error: String?
     var budgetWarning: BudgetWarning? = nil
+    var bankedResets: BankedResets? = nil
 
     var showsRecommendation: Bool {
         budgetWarning != nil || recommendationTone == .critical || recommendationTone == .healthy
@@ -268,7 +269,7 @@ struct Dashboard: View {
     private func weeklyContent(_ quota: QuotaSample, width: CGFloat, now: Date) -> some View {
         WeeklyQuotaContent(quota: quota, pace: data.pace, shortQuota: data.shortQuota,
                            targetDisplay: targetDisplay, manualResetTarget: manualResetTarget,
-                           usesManualResetTarget: data.usesManualResetTarget,
+                           usesManualResetTarget: data.usesManualResetTarget, bankedResets: data.bankedResets,
                            demoNow: data.isDemo ? quota.observedAt : nil, changeResetTarget: changeResetTarget,
                            width: width, now: now)
     }
@@ -683,6 +684,7 @@ private struct WeeklyQuotaContent: View {
     let targetDisplay: WeeklyTargetDisplay
     let manualResetTarget: Date?
     let usesManualResetTarget: Bool
+    let bankedResets: BankedResets?
     let demoNow: Date?
     let changeResetTarget: (Date?) -> Bool
     let width: CGFloat
@@ -783,6 +785,7 @@ private struct WeeklyQuotaContent: View {
                 accountReset: quota.resetsAt,
                 manualTarget: manualResetTarget,
                 usesManualTarget: usesManualResetTarget,
+                bankedResets: bankedResets,
                 demoNow: demoNow,
                 changeTarget: changeResetTarget
             )
@@ -826,6 +829,7 @@ private struct ResetTargetDetails: View {
     let accountReset: Date
     let manualTarget: Date?
     let usesManualTarget: Bool
+    let bankedResets: BankedResets?
     let demoNow: Date?
     let changeTarget: (Date?) -> Bool
     @StateObject private var draft = ResetTargetDraft()
@@ -856,6 +860,19 @@ private struct ResetTargetDetails: View {
                 .fixedSize()
                 .disabled(!canEdit)
                 .help(canEdit ? "Plan around an earlier manual reset" : "The quota window has ended or closes too soon to set a target")
+            }
+
+            if let bankedResets, bankedResets.isCurrent(at: now) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Banked resets available: \(bankedResets.availableCount)")
+                        .fontWeight(.medium)
+                    if let expiry = bankedResets.earliestExpiry {
+                        Text("Earliest known expiry: \(expiry.formatted(date: .abbreviated, time: .shortened))")
+                            .foregroundStyle(Graphite.muted)
+                    }
+                }
+                .font(.system(size: 16))
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             if let manualTarget {

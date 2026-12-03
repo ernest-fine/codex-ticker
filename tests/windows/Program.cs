@@ -32,6 +32,7 @@ internal static class ScheduleChecks
             ("The normal planner provides the Session change", SessionDeltaChecks.PlannerExposesTheChange),
             ("Fast support requires explicit model capabilities", RecommendationChecks.ReadsExplicitModelCapabilities),
             ("Refresh and restart preserve a future manual reset target", RetainsManualResetTargetAcrossRefresh),
+            ("Banked reset summaries are separate from local quota history", BankedResetChecks.ReadsLiveSummary),
             ("Passed reset targets retire with their quota window", RetiresPassedManualResetTarget),
             ("Over-pace advice calls for fewer turns", RecommendationChecks.SlowsDownWithPacingAdvice),
             ("Projected weekly exhaustion reserves quota for urgent work", RecommendationChecks.ReservesQuotaForUrgentWork),

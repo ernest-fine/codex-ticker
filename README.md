@@ -25,7 +25,7 @@ Keep Codex Ticker running for background updates and notifications. Ticker check
 - The macOS menu bar shows your rounded reading and target by now, such as `24/28`, above the progress bar. Open its menu for the exact reading, view, target, and pacing advice.
 - **Pacing advice** tells you when to keep your pace, run fewer turns, save remaining quota for urgent work, or pause non-urgent work until the next session.
 - Ticker can notify you once per target when recent usage puts it within 30 minutes.
-- Use **Set reset target** to plan for an earlier deadline. Ticker keeps the date you choose across refreshes and restarts, including when Codex reports a new quota window. If the scheduled reset comes first, Ticker uses it and keeps your future target for the next window. Redeem the reset in Codex at the time you choose.
+- Use **Set reset target** to plan for an earlier deadline. Ticker keeps the date you choose across refreshes and restarts, including when Codex reports a new quota window. If the scheduled reset comes first, Ticker uses it and keeps your future target for the next window. If your Codex CLI reports banked resets, Ticker shows the available count and earliest known expiry (when supplied) beside this control in **Weekly pacing details**. Redeem resets in Codex; Ticker only reads availability.
 
 Schedules and reset times use your computer’s local time zone. The app follows your computer’s light or dark appearance.
 

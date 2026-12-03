@@ -135,7 +135,11 @@ internal sealed class TickerApplication
             {
                 latestObserved = null;
                 if (telemetry is not null)
-                    telemetry = telemetry with { Error = "Couldn’t refresh Codex usage. Showing the last reading." };
+                    telemetry = telemetry with
+                    {
+                        Error = "Couldn’t refresh Codex usage. Showing the last reading.",
+                        BankedResets = null
+                    };
             }
         }
         finally

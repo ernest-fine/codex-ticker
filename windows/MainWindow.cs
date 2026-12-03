@@ -344,6 +344,13 @@ internal sealed class MainWindow : Window
         };
         reset.Click += async (_, _) => await RunDialogAsync(EditResetTargetAsync);
         detail.Children.Add(Pair(Metric("Scheduled reset", Stamp(quota.ResetsAt)), reset, 310));
+        if (state.BankedResets is { } bankedResets && bankedResets.IsCurrent(renderedNow))
+        {
+            detail.Children.Add(Text($"Banked resets available: {bankedResets.AvailableCount}", 16, strong: true));
+            if (bankedResets.EarliestExpiry is { } expiry)
+                detail.Children.Add(Text($"Earliest known expiry: {WorkClock.Local(expiry).ToString("g", CultureInfo.CurrentCulture)}",
+                    16, secondary: true));
+        }
         if (existing is not null)
         {
             var note = existing.TargetAt <= renderedNow ? " · Target passed" : activeDeadline.HasValue
