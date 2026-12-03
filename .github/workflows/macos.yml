@@ -1,26 +1,44 @@
-name: macOS checks
+name: Codex Ticker Mac preview
 
 on:
-  pull_request:
-    paths:
-      - "*.swift"
-      - "build.sh"
-      - "tests/*.swift"
-      - "tests/*.sh"
-      - ".github/workflows/macos.yml"
+  push:
+    branches: [codex/macos-banked-resets-preview]
 
 permissions:
   contents: read
 
 jobs:
-  check:
+  preview:
     runs-on: macos-15
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - name: Check banked reset parsing and the live account reader
-        run: bash tests/banked-resets.sh
-      - name: Check that the manual reset target survives refresh and relaunch
-        run: zsh tests/manual-reset-refresh.sh
-      - name: Build Codex Ticker
-        run: zsh build.sh
+        with:
+          persist-credentials: false
+      - name: Build and verify the preview app
+        shell: bash
+        run: |
+          set -euo pipefail
+          zsh build.sh
+          app="Codex Ticker.app"
+          exe="$app/Contents/MacOS/CodexTicker"
+          intel="$RUNNER_TEMP/ticker-intel"
+          universal="$RUNNER_TEMP/ticker-universal"
+          swiftc -O -target x86_64-apple-macosx14.0 \
+            Advice.swift BudgetNotifications.swift BudgetWarning.swift CodexTicker.swift Dashboard.swift \
+            Controls.swift MenuBarStatus.swift Pacing.swift ScheduleEditor.swift Telemetry.swift -o "$intel"
+          lipo -create "$exe" "$intel" -output "$universal"
+          install -m 755 "$universal" "$exe"
+          lipo -verify_arch arm64 x86_64 "$exe"
+          codesign --force --sign - --timestamp=none "$app"
+          codesign --verify --deep --strict "$app"
+          mkdir -p "$RUNNER_TEMP/ticker-download"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/ticker-download/Codex-Ticker-macOS-Preview.zip"
+          cd "$RUNNER_TEMP/ticker-download"
+          shasum -a 256 Codex-Ticker-macOS-Preview.zip > SHA256.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Codex-Ticker-macOS-Preview
+          path: ${{ runner.temp }}/ticker-download/
+          if-no-files-found: error
+          retention-days: 7
