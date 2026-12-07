@@ -214,26 +214,19 @@ struct Dashboard: View {
     }
 
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) {
-                identity.fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 0)
-                actions
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                identity
-                actions
-            }
-        }
-        .padding(.bottom, 4)
-    }
-
-    private var identity: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Codex Ticker")
-                .font(.system(size: 27, weight: .semibold))
-                .tracking(-0.7)
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 12) {
+                Text("Codex Ticker")
+                    .font(.system(size: 27, weight: .semibold))
+                    .tracking(-0.7)
+                    .accessibilityAddTraits(.isHeader)
+                    .fixedSize()
+                Spacer(minLength: 0)
+                ViewThatFits(in: .horizontal) {
+                    actions
+                    actions.labelStyle(.iconOnly)
+                }
+            }
             if let quota = data.quota {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text("Scheduled reset")
@@ -249,6 +242,7 @@ struct Dashboard: View {
                 .font(.system(size: 15))
                 .foregroundStyle(Graphite.muted)
         }
+        .padding(.bottom, 4)
     }
 
     private var quotaView: some View {
