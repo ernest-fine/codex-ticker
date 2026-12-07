@@ -18,6 +18,9 @@ enum Graphite {
     static let onPace = adaptive(0x287653, 0x8ac99e)
     static let caution = adaptive(0x946217, 0xe2ba73)
     static let risk = adaptive(0xa93846, 0xefa5a9)
+    static let sessionsAccent = adaptive(0x255889, 0xa3c9ed)
+    static let workdaysAccent = adaptive(0x216644, 0x9cdab2)
+    static let resetTargetAccent = adaptive(0x6c418e, 0xd9b4f2)
     static let field = adaptive(0xf2f4f0, 0x292f2a)
     static let primary = adaptive(0x263b2d, 0xd7eadb)
     static let primaryInk = adaptive(0xffffff, 0x17241a)
@@ -47,11 +50,13 @@ extension QuotaProgress {
     }
 }
 
-enum GraphiteButtonRole {
+enum GraphiteButtonRole: Equatable {
     case primary, secondary, quiet, danger
+    case accented(Color)
 
     fileprivate var text: Color {
         switch self {
+        case .accented(let color): color
         case .primary: Graphite.primaryInk
         case .danger: Graphite.risk
         case .secondary, .quiet: Graphite.ink
@@ -59,10 +64,17 @@ enum GraphiteButtonRole {
     }
 
     fileprivate var border: Color {
-        self == .secondary ? Graphite.line : .clear
+        switch self {
+        case .accented(let color): color.opacity(0.4)
+        case .secondary: Graphite.line
+        default: .clear
+        }
     }
 
     fileprivate func fill(highlighted: Bool) -> Color {
+        if case .accented(let color) = self {
+            return color.opacity(highlighted ? 0.16 : 0.08)
+        }
         if self == .primary {
             return Graphite.primary.opacity(highlighted ? 0.85 : 1)
         }

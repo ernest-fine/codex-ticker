@@ -8,9 +8,9 @@ Sign in to Codex on the computer where you’ll run the tracker.
 
 | Platform | Download | How to run |
 | --- | --- | --- |
-| macOS 14 or later on Apple silicon | [macOS 1.23.14](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.14/Codex-Ticker-macOS-arm64.zip) | Extract the ZIP and open **Codex Ticker.app**. The menu bar follows the quota view you select. |
-| Windows 11 on Intel or AMD | [Windows x64 1.23.14](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.14/Codex-Ticker-Windows-x64.zip) | Extract the ZIP and run `CodexTicker.exe` from the extracted folder. |
-| Windows 11 on Arm | [Windows Arm64 1.23.14](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.14/Codex-Ticker-Windows-arm64.zip) | Extract the ZIP and run `CodexTicker.exe` from the extracted folder. |
+| macOS 14 or later on Apple silicon | [macOS 1.23.15](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.15/Codex-Ticker-macOS-arm64.zip) | Extract the ZIP and open **Codex Ticker.app**. The menu bar follows the quota view you select. |
+| Windows 11 on Intel or AMD | [Windows x64 1.23.15](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.15/Codex-Ticker-Windows-x64.zip) | Extract the ZIP and run `CodexTicker.exe` from the extracted folder. |
+| Windows 11 on Arm | [Windows Arm64 1.23.15](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.15/Codex-Ticker-Windows-arm64.zip) | Extract the ZIP and run `CodexTicker.exe` from the extracted folder. |
 
 The Windows ZIP includes the files the app needs. Keep them with `CodexTicker.exe`. macOS may ask you to approve the app in Privacy & Security the first time you open it. [Apple’s first-launch guidance](https://support.apple.com/en-us/102445)
 
@@ -25,7 +25,7 @@ Keep Codex Ticker running for background updates and notifications. Ticker check
 - The macOS menu bar shows your rounded reading and target by now, such as `24/28`, above the progress bar. Open its menu for the exact reading, view, target, and pacing advice.
 - **Pacing advice** tells you when to keep your pace, run fewer turns, save remaining quota for urgent work, or pause non-urgent work until the next session.
 - Ticker can notify you once per target when recent usage puts it within 30 minutes.
-- Use **Set reset target** to plan for an earlier deadline. Ticker keeps the date you choose across refreshes and restarts, including when Codex reports a new quota window. If the scheduled reset comes first, Ticker uses it and keeps your future target for the next window. Redeem the reset in Codex at the time you choose.
+- The macOS dashboard shows the scheduled reset date and time below the app title. Use **Set reset target** to plan for an earlier deadline. On macOS, **⌘⇧R** opens the target editor from either quota view. Ticker keeps the date you choose across refreshes and restarts, including when Codex reports a new quota window. If the scheduled reset comes first, Ticker uses it and keeps your future target for the next window. Redeem the reset in Codex at the time you choose.
 
 Schedules and reset times use your computer’s local time zone. The app follows your computer’s light or dark appearance.
 
