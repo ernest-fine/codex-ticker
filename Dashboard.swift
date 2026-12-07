@@ -41,7 +41,7 @@ enum HeroFocus: String {
 
 struct Dashboard: View {
     private enum Editor: String, Identifiable {
-        case sessions, workdays
+        case sessions, workdays, resetTarget
 
         var id: String { rawValue }
     }
@@ -58,6 +58,7 @@ struct Dashboard: View {
     @Binding var heroFocus: HeroFocus
     @StateObject private var sessionsDraft = ScheduleDraft()
     @StateObject private var workdaysDraft = WorkdaysDraft()
+    @StateObject private var resetTargetDraft = ResetTargetDraft()
     @ViewState private var activeEditor: Editor?
 
     var body: some View {
@@ -81,7 +82,7 @@ struct Dashboard: View {
         .sheet(item: $activeEditor) { editor in
             editorContent(editor)
                 .padding(24)
-                    .frame(width: 500)
+                .frame(width: editor == .resetTarget ? 430 : 500)
                 .background(Graphite.panel)
                 .foregroundStyle(Graphite.ink)
         }
@@ -117,6 +118,11 @@ struct Dashboard: View {
                 changeWorkdays($0)
                 activeEditor = nil
             }
+        case .resetTarget:
+            if let quota = data.quota {
+                ResetTargetEditor(draft: resetTargetDraft, accountReset: quota.resetsAt,
+                                  demoNow: data.isDemo ? quota.observedAt : nil, changeTarget: changeResetTarget)
+            }
         }
     }
 
@@ -126,6 +132,10 @@ struct Dashboard: View {
             sessionsDraft.begin(schedule, workdays: workdays)
         case .workdays:
             workdaysDraft.days = workdays
+        case .resetTarget:
+            guard let quota = data.quota else { return }
+            let now = data.isDemo ? quota.observedAt : Date.now
+            resetTargetDraft.begin(accountReset: quota.resetsAt, manualTarget: manualResetTarget, now: now)
         }
         activeEditor = editor
     }
@@ -194,11 +204,8 @@ struct Dashboard: View {
     }
 
     private func heroSubtitle(session: WorkSession?, now: Date) -> String? {
-        if heroFocus == .weekly, let quota = data.quota {
-            if data.usesManualResetTarget, let manualResetTarget {
-                return "Reset target \(DashboardFormat.dateTime(manualResetTarget))"
-            }
-            return "Resets \(DashboardFormat.day(quota.resetsAt)) at \(DashboardFormat.time(quota.resetsAt))"
+        if heroFocus == .weekly, data.usesManualResetTarget, let manualResetTarget {
+            return "Manual reset target \(DashboardFormat.dateTime(manualResetTarget))"
         }
         if heroFocus == .session, let session {
             return "Ends at \(DashboardFormat.time(session.end)) · \(DashboardFormat.timeRemaining(until: session.end, now: now)) left"
@@ -207,30 +214,35 @@ struct Dashboard: View {
     }
 
     private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) {
-                identity.fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 0)
-                actions
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                identity
-                actions
-            }
-        }
-        .padding(.bottom, 4)
-    }
-
-    private var identity: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Codex Ticker")
-                .font(.system(size: 27, weight: .semibold))
-                .tracking(-0.7)
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 12) {
+                Text("Codex Ticker")
+                    .font(.system(size: 27, weight: .semibold))
+                    .tracking(-0.7)
+                    .accessibilityAddTraits(.isHeader)
+                    .fixedSize()
+                Spacer(minLength: 0)
+                ViewThatFits(in: .horizontal) {
+                    actions
+                    actions.labelStyle(.iconOnly)
+                }
+            }
+            if let quota = data.quota {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text("Scheduled reset")
+                        .foregroundStyle(Graphite.muted)
+                    Text(DashboardFormat.dateTime(quota.resetsAt))
+                        .fontWeight(.bold)
+                        .monospacedDigit()
+                }
+                .font(.system(size: 17))
+                .accessibilityElement(children: .combine)
+            }
             Text(data.isDemo ? "Demo data" : quotaTimestamp)
                 .font(.system(size: 15))
                 .foregroundStyle(Graphite.muted)
         }
+        .padding(.bottom, 4)
     }
 
     private var quotaView: some View {
@@ -242,13 +254,15 @@ struct Dashboard: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            Button("Edit sessions") { openEditor(.sessions) }
-                .graphiteButton(.secondary)
+            Button("Edit sessions", systemImage: "clock") { openEditor(.sessions) }
+                .graphiteButton(.accented(Graphite.sessionsAccent))
                 .help("Set work sessions for each day of the week")
 
-            Button("Work days") { openEditor(.workdays) }
-                .graphiteButton(.secondary)
+            Button("Work days", systemImage: "calendar") { openEditor(.workdays) }
+                .graphiteButton(.accented(Graphite.workdaysAccent))
                 .help("Choose your recurring work days")
+
+            resetTargetButton
 
             Button(action: refresh) {
                 Label(data.isRefreshing ? "Refreshing…" : "Refresh", systemImage: "arrow.clockwise")
@@ -261,6 +275,28 @@ struct Dashboard: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
+    private var resetTargetButton: some View {
+        let canEdit = data.quota.map { quota in
+            let now = data.isDemo ? quota.observedAt : Date.now
+            return manualResetTarget != nil || ResetTargetDraft.nextMinute(after: now) < quota.resetsAt
+        } ?? false
+        let help = if canEdit {
+            "Choose when you plan to reset in Codex"
+        } else if data.quota == nil {
+            "Weekly quota is unavailable"
+        } else {
+            "The quota window has ended or closes too soon to set a target"
+        }
+
+        return Button(manualResetTarget == nil ? "Set reset target" : "Edit reset target", systemImage: "target") {
+            openEditor(.resetTarget)
+        }
+        .graphiteButton(.accented(Graphite.resetTargetAccent))
+        .disabled(!canEdit)
+        .keyboardShortcut("r", modifiers: [.command, .shift])
+        .help(help)
+    }
+
     private func sessionContent(width: CGFloat, now: Date) -> some View {
         CurrentSessionContent(data: data, now: now, width: width, targetDisplay: targetDisplay)
     }
@@ -269,7 +305,6 @@ struct Dashboard: View {
         WeeklyQuotaContent(quota: quota, pace: data.pace, shortQuota: data.shortQuota,
                            targetDisplay: targetDisplay, manualResetTarget: manualResetTarget,
                            usesManualResetTarget: data.usesManualResetTarget,
-                           demoNow: data.isDemo ? quota.observedAt : nil, changeResetTarget: changeResetTarget,
                            width: width, now: now)
     }
 
@@ -683,8 +718,6 @@ private struct WeeklyQuotaContent: View {
     let targetDisplay: WeeklyTargetDisplay
     let manualResetTarget: Date?
     let usesManualResetTarget: Bool
-    let demoNow: Date?
-    let changeResetTarget: (Date?) -> Bool
     let width: CGFloat
     let now: Date
     @ViewState private var detailsExpanded = false
@@ -783,8 +816,7 @@ private struct WeeklyQuotaContent: View {
                 accountReset: quota.resetsAt,
                 manualTarget: manualResetTarget,
                 usesManualTarget: usesManualResetTarget,
-                demoNow: demoNow,
-                changeTarget: changeResetTarget
+                now: now
             )
 
             if let shortQuota {
@@ -826,37 +858,11 @@ private struct ResetTargetDetails: View {
     let accountReset: Date
     let manualTarget: Date?
     let usesManualTarget: Bool
-    let demoNow: Date?
-    let changeTarget: (Date?) -> Bool
-    @StateObject private var draft = ResetTargetDraft()
+    let now: Date
 
     var body: some View {
-        let now = demoNow ?? Date()
-        let canEdit = manualTarget != nil || ResetTargetDraft.nextMinute(after: now) < accountReset
-
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Scheduled reset")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Graphite.muted)
-                    Text(DashboardFormat.dateTime(accountReset))
-                        .font(.system(size: 16, weight: .semibold))
-                        .monospacedDigit()
-                }
-                .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 0)
-
-                Button(manualTarget == nil ? "Set reset target" : "Edit reset target") {
-                    let now = demoNow ?? Date()
-                    draft.begin(accountReset: accountReset, manualTarget: manualTarget, now: now)
-                }
-                .graphiteButton(.secondary)
-                .fixedSize()
-                .disabled(!canEdit)
-                .help(canEdit ? "Plan around an earlier manual reset" : "The quota window has ended or closes too soon to set a target")
-            }
+            Metric(label: "Scheduled reset", value: DashboardFormat.dateTime(accountReset))
 
             if let manualTarget {
                 VStack(alignment: .leading, spacing: 4) {
@@ -874,14 +880,10 @@ private struct ResetTargetDetails: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .sheet(isPresented: $draft.isPresented) {
-            ResetTargetEditor(draft: draft, accountReset: accountReset, demoNow: demoNow, changeTarget: changeTarget)
-        }
     }
 }
 
 private final class ResetTargetDraft: ObservableObject {
-    @Published var isPresented = false
     @Published var selection = Date.distantFuture
     @Published var windowChanged = false
     private(set) var hasTarget = false
@@ -892,7 +894,6 @@ private final class ResetTargetDraft: ObservableObject {
         let nextMinute = Self.nextMinute(after: now)
         let nextHour = DashboardFormat.calendar.dateInterval(of: .hour, for: now)?.end ?? nextMinute
         selection = manualTarget ?? (nextHour < accountReset ? nextHour : nextMinute)
-        isPresented = true
     }
 
     var target: Date {
@@ -905,6 +906,7 @@ private final class ResetTargetDraft: ObservableObject {
 }
 
 private struct ResetTargetEditor: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var draft: ResetTargetDraft
     let accountReset: Date
     let demoNow: Date?
@@ -952,7 +954,7 @@ private struct ResetTargetEditor: View {
                         .graphiteButton(.danger)
                 }
                 Spacer()
-                Button("Cancel") { draft.isPresented = false }
+                Button("Cancel") { dismiss() }
                     .graphiteButton(.quiet)
                     .keyboardShortcut(.cancelAction)
                 Button("Save") {
@@ -964,10 +966,6 @@ private struct ResetTargetEditor: View {
                 .disabled(validation != nil)
             }
         }
-        .padding(24)
-        .frame(width: 430)
-        .background(Graphite.panel)
-        .foregroundStyle(Graphite.ink)
     }
 
     private func validationMessage(now: Date) -> String? {
@@ -979,7 +977,7 @@ private struct ResetTargetEditor: View {
 
     private func commit(_ target: Date?) {
         if changeTarget(target) {
-            draft.isPresented = false
+            dismiss()
         } else {
             draft.windowChanged = true
         }
