@@ -138,7 +138,7 @@ internal static class TrayReadingChecks
             new SessionTemplate(Guid.NewGuid(), "Afternoon", 840, 1080));
         var pace = new Pace(
             PlanEndsAt: Reset, Sessions: [session], CurrentSession: session, TargetPercent: 31,
-            RemainingWorkHours: 20, SafeRate: null, RecentRate: null, ProjectedPercent: null,
+            RemainingWorkHours: 20, RecentRate: null, ProjectedPercent: null,
             ExhaustionDate: null, SessionRoomToTarget: 6, SessionProjectedRoomToTarget: null,
             SessionBudget: 10, SessionTarget: 3, SessionUsed: 4, SessionStartInferred: false,
             PartialSince: null, SessionStatus: SessionPaceStatus.OverPace);

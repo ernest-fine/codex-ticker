@@ -113,7 +113,7 @@ internal sealed record Preferences
 
 internal enum SessionAction { CheckUsage, AwaitingReadings, Pause, SlowDown, KeepPace, RoomToSpeedUp }
 internal enum SessionPaceStatus { AwaitingReadings, OnTrack, OverPace, BudgetUsed }
-internal sealed record SessionGuidance(SessionAction Action, double? SafeSessionPercentPerHour, bool WeeklyRisk);
+internal sealed record SessionGuidance(SessionAction Action, string? BudgetOutlook, bool WeeklyRisk);
 internal sealed record WorkSession(DateTimeOffset Start, DateTimeOffset End, double TargetPercent,
     double CumulativeTargetPercent, SessionTemplate Template)
 {
@@ -136,7 +136,7 @@ internal sealed record WorkSession(DateTimeOffset Start, DateTimeOffset End, dou
 
 internal sealed record Pace(
     DateTimeOffset PlanEndsAt, IReadOnlyList<WorkSession> Sessions,
-    WorkSession? CurrentSession, double TargetPercent, double RemainingWorkHours, double? SafeRate,
+    WorkSession? CurrentSession, double TargetPercent, double RemainingWorkHours,
     double? RecentRate, double? ProjectedPercent, DateTimeOffset? ExhaustionDate, double? SessionRoomToTarget,
     double? SessionProjectedRoomToTarget, double? SessionBudget, double? SessionTarget, double? SessionUsed,
     bool SessionStartInferred, DateTimeOffset? PartialSince, SessionPaceStatus? SessionStatus);
@@ -166,6 +166,15 @@ internal static class QuotaDisplay
     }
 
     public static string OrientedPercent(double used, bool showUsed) => Percent(showUsed ? used : Math.Max(0, 100 - used));
+
+    public static string SessionComparison(double used, double target, bool showUsed, bool isStale)
+    {
+        string kind = showUsed ? "used" : "left";
+        string actual = OrientedPercent(used, showUsed);
+        string sessionTarget = OrientedPercent(target, showUsed);
+        string reading = isStale ? "at last reading" : "now";
+        return $"Weekly {kind} {actual} {reading} · {sessionTarget} session target";
+    }
 
     public static string Percent(double? amount) =>
         amount?.ToString("0.#", CultureInfo.CurrentCulture) is { } formatted ? formatted + "%" : "—";

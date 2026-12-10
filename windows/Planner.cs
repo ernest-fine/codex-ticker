@@ -121,7 +121,6 @@ internal static class Planner
         double total = elapsed + remaining;
         double target = total > 0 ? 100 * elapsed / total : 0;
         double remainingHours = remaining / 3600;
-        double? safeRate = remainingHours > 0 ? Math.Max(0, 100 - quota.UsedPercent) / remainingHours : null;
         var samples = CurrentSamples(history, quota, windowStart, now);
         double? recentRate = RecentWorkRate(samples, sessions, now);
         double? projection = remainingHours > 0 ? quota.UsedPercent + recentRate * remainingHours : null;
@@ -167,7 +166,7 @@ internal static class Planner
         }
 
         return new Pace(
-            planEndsAt, sessions, session, target, remainingHours, safeRate, recentRate,
+            planEndsAt, sessions, session, target, remainingHours, recentRate,
             projection, EstimatedExhaustion(sessions, now, quota.UsedPercent, recentRate),
             SessionRoomToTarget: room,
             SessionProjectedRoomToTarget: projectedRoom,
@@ -217,15 +216,15 @@ internal static class Planner
             action = status == SessionPaceStatus.OnTrack ? SessionAction.KeepPace : SessionAction.AwaitingReadings;
         }
 
-        double? safeSessionRate = null;
-        if (action != SessionAction.Pause && pace.SessionBudget is double allowance && allowance > 0 &&
-            pace.SessionUsed is not null && pace.SessionRoomToTarget is double room && room > 0)
+        string? budgetOutlook = action == SessionAction.Pause ? null : pace.SessionProjectedRoomToTarget switch
         {
-            double rate = room / (session.End - now).TotalHours;
-            safeSessionRate = Math.Min(rate, pace.SafeRate ?? rate) * 100 / allowance;
-        }
+            < -0.75 => "At this pace, your budget could run out before the session ends.",
+            < 0 => "At this pace, you’ll be close to your session target.",
+            null => "More usage readings will help estimate whether your budget will last.",
+            _ => "At this pace, your budget should last through this session.",
+        };
 
-        return new SessionGuidance(action, safeSessionRate, weeklyRisk);
+        return new SessionGuidance(action, budgetOutlook, weeklyRisk);
     }
 
     private static WorkSession[] WorkPlan(
