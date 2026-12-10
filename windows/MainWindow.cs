@@ -266,11 +266,15 @@ internal sealed class MainWindow : Window
         {
             readout.Children.Add(Text(pace.SessionBudget == 0 ? "No session allocation" : "Usage unavailable", 24, strong: true));
         }
-        if (pace.SessionRoomToTarget is { } room)
+        if (pace.SessionRoomToTarget is { } room && state.Quota is { UsedPercent: >= 0 and <= 100 } quota
+            && quota.ResetsAt > now && quota.ObservedAt <= now)
         {
-            var detail = room < 0 ? "over the session target" : "available this session";
-            if (state.Quota is { } quota && IsStale(quota, now)) detail += $" · Last read {Stamp(quota.ObservedAt)}";
+            bool stale = IsStale(quota, now);
+            string availability = stale ? "available at last reading" : "available this session";
+            string detail = room < 0 ? "over the session target" : availability;
             readout.Children.Add(QuotaNote($"{Percent(Math.Abs(room))} of weekly quota", detail));
+            readout.Children.Add(Text(QuotaDisplay.SessionComparison(quota.UsedPercent,
+                session.CumulativeTargetPercent, preferences.ShowUsed, stale), 14, secondary: true));
         }
 
         var action = state.Guidance?.Action ?? SessionAction.AwaitingReadings;
@@ -278,14 +282,11 @@ internal sealed class MainWindow : Window
         string? guidance = action switch
         {
             SessionAction.CheckUsage => "Refresh to see how much quota is available.",
-            SessionAction.AwaitingReadings => "Another quota reading will help estimate your pace.",
             SessionAction.Pause when state.Quota?.UsedPercent >= 100 => "Your weekly quota is used up.",
             SessionAction.Pause => "You’ve reached your session target.",
-            _ => null,
+            _ => state.Guidance?.BudgetOutlook,
         };
         if (guidance is not null) details.Children.Add(Text(guidance, 16));
-        if (state.Guidance?.SafeSessionPercentPerHour is { } rate)
-            details.Children.Add(Text($"Aim for {Percent(rate)} of your session quota per hour or less.", 16));
         if (action != SessionAction.Pause && state.Guidance?.WeeklyRisk == true)
             details.Children.Add(Text("At this pace, your weekly quota could run out before reset.", 16));
         if (pace.SessionBudget is null && action != SessionAction.CheckUsage)
@@ -330,7 +331,6 @@ internal sealed class MainWindow : Window
         var detail = Stack(10);
         if (pace is not null)
         {
-            detail.Children.Add(Pair(Metric("Recent pace", Rate(pace.RecentRate)), Metric("Safe pace", Rate(pace.SafeRate)), 204));
             detail.Children.Add(Pair(Metric(pace.PlanEndsAt != quota.ResetsAt ? "Projected use by target" : "Projected weekly use",
                 Percent(pace.ProjectedPercent)), Metric("Work time left", $"{pace.RemainingWorkHours:0.#} h"), 204));
             detail.Children.Add(Rule());
@@ -747,7 +747,6 @@ internal sealed class MainWindow : Window
     private DateTimeOffset CurrentTime() => renderedNow + Stopwatch.GetElapsedTime(renderedAt);
     private string Oriented(double usedAmount) => QuotaDisplay.OrientedPercent(usedAmount, preferences.ShowUsed);
     private static string Percent(double? value) => QuotaDisplay.Percent(value);
-    private static string Rate(double? value) => value.HasValue ? $"{Percent(value)} per work hour" : "—";
     private static bool IsStale(QuotaSample quota, DateTimeOffset now) => now - quota.ObservedAt > TimeSpan.FromMinutes(45);
     private static string Day(DateOnly date) => date.ToString("ddd, d MMM", CultureInfo.CurrentCulture);
     private static string Stamp(DateTimeOffset instant) => WorkClock.Local(instant).ToString("ddd, d MMM HH:mm", CultureInfo.CurrentCulture);

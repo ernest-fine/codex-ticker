@@ -13,10 +13,12 @@ struct RecommendationTests {
         pausesWhenTheSessionBudgetIsUsed()
         keepsPaceWhenOnTrack()
         skipsUnavailableOrExhaustedQuota()
+        showsSessionBudgetOutlook()
+        comparesSessionTargetOnTheWeeklyMeter()
         presentsCarryoverCreditAndReturnsToUsage()
         usesACompactReadingAndKeepsTheExactTitle()
         matchesWeeklyBarColorsInBothAppearances()
-        print("11 pacing and quota display checks passed")
+        print("13 pacing and quota display checks passed")
     }
 
     static func readsFastCapabilityWithoutGuessingFromModelNames() {
@@ -91,6 +93,32 @@ struct RecommendationTests {
         precondition(spent.showsRecommendation)
         precondition(spent.recommendation.hasPrefix("Weekly quota resets "))
         precondition(!dashboard(used: 25, deadlineHour: 13, workdays: []).showsRecommendation)
+    }
+
+    static func showsSessionBudgetOutlook() {
+        let onTrack = dashboard(used: 29, deadlineHour: 14, previousUsed: 25)
+        precondition(onTrack.guidance?.budgetOutlook == "At this pace, your budget should last through this session.")
+        let overspending = dashboard(used: 34, deadlineHour: 14, previousUsed: 25)
+        precondition(overspending.guidance?.budgetOutlook == "At this pace, your budget could run out before the session ends.")
+        let close = dashboard(used: 33, deadlineHour: 14, previousUsed: 25.5)
+        precondition(close.guidance?.budgetOutlook == "At this pace, you’ll be close to your session target.")
+
+        let learning = dashboard(used: 29, deadlineHour: 14)
+        precondition(learning.guidance?.budgetOutlook == "More usage readings will help estimate whether your budget will last.")
+        let stale = dashboard(used: 29, deadlineHour: 14, observedAt: now.addingTimeInterval(-46 * 60))
+        precondition(stale.guidance?.budgetOutlook == nil)
+        let usedUp = dashboard(used: 41, deadlineHour: 14)
+        precondition(usedUp.guidance?.budgetOutlook == nil)
+    }
+
+    static func comparesSessionTargetOnTheWeeklyMeter() {
+        let format = DashboardFormat.percent
+        precondition(WeeklyTargetDisplay.used.sessionComparison(used: 4, target: 27.1, isStale: false)
+            == "Weekly used \(format(4)) now · \(format(27.1)) session target")
+        precondition(WeeklyTargetDisplay.left.sessionComparison(used: 4, target: 27.1, isStale: false)
+            == "Weekly left \(format(96)) now · \(format(72.9)) session target")
+        precondition(WeeklyTargetDisplay.used.sessionComparison(used: 30, target: 27.1, isStale: true)
+            == "Weekly used \(format(30)) at last reading · \(format(27.1)) session target")
     }
 
     static func presentsCarryoverCreditAndReturnsToUsage() {

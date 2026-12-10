@@ -204,9 +204,6 @@ struct Dashboard: View {
     }
 
     private func heroSubtitle(session: WorkSession?, now: Date) -> String? {
-        if heroFocus == .weekly, data.usesManualResetTarget, let manualResetTarget {
-            return "Manual reset target \(DashboardFormat.dateTime(manualResetTarget))"
-        }
         if heroFocus == .session, let session {
             return "Ends at \(DashboardFormat.time(session.end)) · \(DashboardFormat.timeRemaining(until: session.end, now: now)) left"
         }
@@ -227,15 +224,17 @@ struct Dashboard: View {
                     actions.labelStyle(.iconOnly)
                 }
             }
-            if let quota = data.quota {
+            if let reset = DashboardFormat.resetHeading(manualTarget: manualResetTarget,
+                                                        scheduledReset: data.quota?.resetsAt) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text("Scheduled reset")
+                    Text(reset.label)
                         .foregroundStyle(Graphite.muted)
-                    Text(DashboardFormat.dateTime(quota.resetsAt))
+                    Text(reset.value)
                         .fontWeight(.bold)
                         .monospacedDigit()
                 }
                 .font(.system(size: 17))
+                .padding(.top, 4)
                 .accessibilityElement(children: .combine)
             }
             Text(data.isDemo ? "Demo data" : quotaTimestamp)
@@ -383,7 +382,7 @@ private struct CurrentSessionContent: View {
                 PaceHeroLayout(width: width) {
                     sessionReadings(pace, session: session)
                 } details: {
-                    sessionDetails(pace)
+                    sessionDetails
                 }
             } else if let pace = data.pace {
                 outsideSession(pace.sessions)
@@ -452,41 +451,42 @@ private struct CurrentSessionContent: View {
             }
 
             if let comparison {
-                let room = DashboardFormat.percent(max(0, comparison.roomToTarget))
+                let room = DashboardFormat.percent(abs(comparison.roomToTarget))
+                let availability = comparison.isStale ? "available at last reading" : "available this session"
                 HeroQuotaNote(amount: "\(room) of weekly quota",
-                              detail: comparison.isStale ? "available at last reading" : "available this session")
+                              detail: comparison.roomToTarget < 0 ? "over the session target" : availability)
+                Text(targetDisplay.sessionComparison(used: comparison.actualUsed,
+                                                     target: session.cumulativeTargetPercent,
+                                                     isStale: comparison.isStale))
+                    .font(.system(size: 14).monospacedDigit())
+                    .foregroundStyle(Graphite.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func sessionDetails(_ pace: Pace) -> some View {
+    private var sessionDetails: some View {
         let guidance = data.guidance
         let action = guidance?.action ?? .awaitingReadings
 
         return HeroGuidancePanel(action: action) {
-            guidanceDetail(pace, action: action, guidance: guidance)
+            guidanceDetail(action: action, guidance: guidance)
         }
     }
 
-    private func guidanceDetail(_ pace: Pace, action: PaceAction, guidance: SessionGuidance?) -> some View {
+    private func guidanceDetail(action: PaceAction, guidance: SessionGuidance?) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             if action == .checkUsage {
                 Text("Refresh to see how much quota is available.")
+            } else if action == .pause {
+                Text((quota?.usedPercent ?? 0) >= 100
+                     ? "You’ve reached your weekly quota limit."
+                     : "You’ve reached your session target.")
+            } else if let outlook = guidance?.budgetOutlook {
+                Text(outlook)
             } else if action == .awaitingReadings {
                 Text("Waiting for a current quota reading.")
-            } else if action == .pause {
-                if (quota?.usedPercent ?? 0) >= 100 {
-                    Text("You’ve reached your weekly quota limit.")
-                } else if let room = pace.sessionRoomToTarget, room < 0 {
-                    Text("You’ve used \(DashboardFormat.percent(abs(room))) of weekly quota beyond the session target.")
-                } else {
-                    Text("You’ve reached your session target.")
-                }
-            }
-
-            if let rate = guidance?.safeSessionPercentPerHour {
-                Text("Aim for \(DashboardFormat.percent(rate)) of your session quota per hour or less.")
             }
             if action != .pause, guidance?.weeklyRisk == true {
                 Text("At this pace, your weekly quota could run out before reset.")
@@ -802,8 +802,6 @@ private struct WeeklyQuotaContent: View {
             if let pace {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())],
                           alignment: .leading, spacing: 10) {
-                    Metric(label: "Recent pace", value: DashboardFormat.rate(pace.recentRate))
-                    Metric(label: "Safe pace", value: DashboardFormat.rate(pace.safeRate))
                     Metric(label: usesManualResetTarget ? "Projected use by target" : "Projected weekly use",
                            value: DashboardFormat.percent(pace.projectedPercent))
                     Metric(label: usesManualResetTarget ? "Work time to target" : "Work time left",
@@ -1011,6 +1009,13 @@ enum WeeklyTargetDisplay: String, CaseIterable {
 
     func percent(for comparison: ShiftEndComparison) -> Double {
         self == .used ? comparison.actualUsed : comparison.actualLeft
+    }
+
+    func sessionComparison(used: Double, target: Double, isStale: Bool) -> String {
+        let actual = DashboardFormat.percent(percent(forUsed: used))
+        let sessionTarget = DashboardFormat.percent(percent(forUsed: target))
+        let reading = isStale ? "at last reading" : "now"
+        return "Weekly \(rawValue) \(actual) \(reading) · \(sessionTarget) session target"
     }
 }
 
@@ -1321,6 +1326,12 @@ enum DashboardFormat {
     static var locale: Locale { .autoupdatingCurrent }
     static var calendar: Calendar { WorkClock.calendar }
 
+    static func resetHeading(manualTarget: Date?, scheduledReset: Date?) -> (label: String, value: String)? {
+        guard let date = manualTarget ?? scheduledReset else { return nil }
+        let label = manualTarget == nil ? "Scheduled reset" : "Manual reset target"
+        return (label, dateTime(date))
+    }
+
     static func dateTime(_ date: Date) -> String {
         "\(day(date)) \(time(date))"
     }
@@ -1377,10 +1388,6 @@ enum DashboardFormat {
 
     static func weeklyTarget(for pace: Pace?) -> Double? {
         pace.flatMap { $0.sessions.isEmpty ? nil : $0.targetPercent }
-    }
-
-    static func rate(_ value: Double?) -> String {
-        value.map { "\(percent($0)) per work hour" } ?? "—"
     }
 
     static func hours(_ value: Double) -> String {

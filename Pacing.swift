@@ -218,7 +218,7 @@ enum PaceAction: Equatable {
 
 struct SessionGuidance {
     let action: PaceAction
-    let safeSessionPercentPerHour: Double?
+    let budgetOutlook: String?
     let weeklyRisk: Bool
 }
 
@@ -228,7 +228,6 @@ struct Pace {
     let currentSession: WorkSession?
     let targetPercent: Double
     let remainingWorkHours: Double
-    let safeRate: Double?
     let recentRate: Double?
     let projectedPercent: Double?
     let exhaustionDate: Date?
@@ -341,7 +340,7 @@ func sessionGuidance(for pace: Pace, quota: QuotaSample?, now: Date) -> SessionG
     guard let quota, quota.resetsAt > now,
           (0...45 * minute).contains(now.timeIntervalSince(quota.observedAt))
     else {
-        return SessionGuidance(action: .checkUsage, safeSessionPercentPerHour: nil, weeklyRisk: false)
+        return SessionGuidance(action: .checkUsage, budgetOutlook: nil, weeklyRisk: false)
     }
 
     let weeklyExhausted = quota.usedPercent >= 100
@@ -360,16 +359,20 @@ func sessionGuidance(for pace: Pace, quota: QuotaSample?, now: Date) -> SessionG
         action = sessionStatus == .onTrack ? .keepPace : .awaitingReadings
     }
 
-    let safeSessionPercentPerHour: Double?
-    if action != .pause, session.targetPercent > 0, let room = pace.sessionRoomToTarget, room > 0 {
-        let remainingHours = session.end.timeIntervalSince(now) / hour
-        let sessionRate = room / remainingHours
-        safeSessionPercentPerHour = min(sessionRate, pace.safeRate ?? sessionRate) * 100 / session.targetPercent
+    let budgetOutlook: String?
+    if action == .pause {
+        budgetOutlook = nil
+    } else if projectedOverBudget {
+        budgetOutlook = "At this pace, your budget could run out before the session ends."
+    } else if let room = pace.sessionProjectedRoomToTarget {
+        budgetOutlook = room < 0
+            ? "At this pace, you’ll be close to your session target."
+            : "At this pace, your budget should last through this session."
     } else {
-        safeSessionPercentPerHour = nil
+        budgetOutlook = "More usage readings will help estimate whether your budget will last."
     }
 
-    return SessionGuidance(action: action, safeSessionPercentPerHour: safeSessionPercentPerHour, weeklyRisk: weeklyRisk)
+    return SessionGuidance(action: action, budgetOutlook: budgetOutlook, weeklyRisk: weeklyRisk)
 }
 
 func calculatePace(
@@ -389,7 +392,6 @@ func calculatePace(
     let target = total > 0 ? 100 * elapsed / total : 0
     let used = quota.usedPercent
     let remainingHours = remaining / hour
-    let safeRate = remainingHours > 0 ? max(0, 100 - used) / remainingHours : nil
     let samples = currentQuotaSamples(history: history, quota: quota, windowStart: windowStart, now: now)
     let recentRate = recentWorkRate(samples: samples, sessions: sessions, now: now)
     let projected = remainingHours > 0 ? recentRate.map { used + $0 * remainingHours } : nil
@@ -414,7 +416,6 @@ func calculatePace(
         currentSession: currentSession,
         targetPercent: target,
         remainingWorkHours: remainingHours,
-        safeRate: safeRate,
         recentRate: recentRate,
         projectedPercent: projected,
         exhaustionDate: estimatedExhaustion(sessions: sessions, now: now, used: used, recentRate: recentRate),

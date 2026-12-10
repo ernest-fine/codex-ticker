@@ -97,6 +97,33 @@ internal static class RecommendationChecks
         Equal(false, Calculate(used: 25, deadlineHour: 13, workdays: []).ShowsRecommendation);
     }
 
+    public static void ShowsSessionBudgetOutlook()
+    {
+        var onTrack = Calculate(used: 29, deadlineHour: 14, previousUsed: 25);
+        Equal("At this pace, your budget should last through this session.", onTrack.Guidance?.BudgetOutlook);
+        var overspending = Calculate(used: 34, deadlineHour: 14, previousUsed: 25);
+        Equal("At this pace, your budget could run out before the session ends.", overspending.Guidance?.BudgetOutlook);
+        var close = Calculate(used: 33, deadlineHour: 14, previousUsed: 25.5);
+        Equal("At this pace, you’ll be close to your session target.", close.Guidance?.BudgetOutlook);
+
+        var learning = Calculate(used: 29, deadlineHour: 14);
+        Equal("More usage readings will help estimate whether your budget will last.", learning.Guidance?.BudgetOutlook);
+        var stale = Calculate(used: 29, deadlineHour: 14, observedAt: Now.AddMinutes(-46));
+        Equal<string?>(null, stale.Guidance?.BudgetOutlook);
+        var usedUp = Calculate(used: 41, deadlineHour: 14);
+        Equal<string?>(null, usedUp.Guidance?.BudgetOutlook);
+    }
+
+    public static void ComparesSessionTargetOnTheWeeklyMeter()
+    {
+        Equal($"Weekly used {QuotaDisplay.Percent(4)} now · {QuotaDisplay.Percent(27.1)} session target",
+            QuotaDisplay.SessionComparison(4, 27.1, showUsed: true, isStale: false));
+        Equal($"Weekly left {QuotaDisplay.Percent(96)} now · {QuotaDisplay.Percent(72.9)} session target",
+            QuotaDisplay.SessionComparison(4, 27.1, showUsed: false, isStale: false));
+        Equal($"Weekly used {QuotaDisplay.Percent(30)} at last reading · {QuotaDisplay.Percent(27.1)} session target",
+            QuotaDisplay.SessionComparison(30, 27.1, showUsed: true, isStale: true));
+    }
+
     private static DashboardData Calculate(double used, int? deadlineHour = null, double? previousUsed = null,
         DateTimeOffset? observedAt = null, Activity? activity = null, IReadOnlyList<ModelOption>? available = null,
         DayOfWeek[]? workdays = null)

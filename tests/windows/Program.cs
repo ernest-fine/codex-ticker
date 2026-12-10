@@ -39,6 +39,8 @@ internal static class ScheduleChecks
             ("A used session budget prompts a pause", RecommendationChecks.PausesWhenTheSessionBudgetIsUsed),
             ("On-pace advice keeps the current pace", RecommendationChecks.KeepsPaceWhenOnTrack),
             ("Stale or exhausted quota gives the appropriate pacing advice", RecommendationChecks.SkipsUnavailableOrExhaustedQuota),
+            ("Session advice explains whether the budget will last", RecommendationChecks.ShowsSessionBudgetOutlook),
+            ("Session targets match the selected weekly meter", RecommendationChecks.ComparesSessionTargetOnTheWeeklyMeter),
         ];
 
         foreach (var (name, check) in checks)
