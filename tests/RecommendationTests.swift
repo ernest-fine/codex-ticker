@@ -99,7 +99,7 @@ struct RecommendationTests {
         let onTrack = dashboard(used: 29, deadlineHour: 14, previousUsed: 25)
         precondition(onTrack.guidance?.budgetOutlook == "At this pace, your budget should last through this session.")
         let overspending = dashboard(used: 34, deadlineHour: 14, previousUsed: 25)
-        precondition(overspending.guidance?.budgetOutlook == "At this pace, your budget could run out before the session ends.")
+        precondition(overspending.guidance?.budgetOutlook == "Session budget may run out early.")
         let close = dashboard(used: 33, deadlineHour: 14, previousUsed: 25.5)
         precondition(close.guidance?.budgetOutlook == "At this pace, you’ll be close to your session target.")
 

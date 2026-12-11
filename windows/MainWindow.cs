@@ -288,7 +288,7 @@ internal sealed class MainWindow : Window
         };
         if (guidance is not null) details.Children.Add(Text(guidance, 16));
         if (action != SessionAction.Pause && state.Guidance?.WeeklyRisk == true)
-            details.Children.Add(Text("At this pace, your weekly quota could run out before reset.", 16));
+            details.Children.Add(Text("Weekly quota may run out before reset.", 16));
         if (pace.SessionBudget is null && action != SessionAction.CheckUsage)
             details.Children.Add(Text("Session percentages need a reading near the start of the session.", 16));
         heroContent.Children.Add(Pair(readout, GuidancePanel(Planner.ActionLabel(action), details,

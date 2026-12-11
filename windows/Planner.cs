@@ -218,7 +218,7 @@ internal static class Planner
 
         string? budgetOutlook = action == SessionAction.Pause ? null : pace.SessionProjectedRoomToTarget switch
         {
-            < -0.75 => "At this pace, your budget could run out before the session ends.",
+            < -0.75 => "Session budget may run out early.",
             < 0 => "At this pace, you’ll be close to your session target.",
             null => "More usage readings will help estimate whether your budget will last.",
             _ => "At this pace, your budget should last through this session.",

@@ -102,7 +102,7 @@ internal static class RecommendationChecks
         var onTrack = Calculate(used: 29, deadlineHour: 14, previousUsed: 25);
         Equal("At this pace, your budget should last through this session.", onTrack.Guidance?.BudgetOutlook);
         var overspending = Calculate(used: 34, deadlineHour: 14, previousUsed: 25);
-        Equal("At this pace, your budget could run out before the session ends.", overspending.Guidance?.BudgetOutlook);
+        Equal("Session budget may run out early.", overspending.Guidance?.BudgetOutlook);
         var close = Calculate(used: 33, deadlineHour: 14, previousUsed: 25.5);
         Equal("At this pace, you’ll be close to your session target.", close.Guidance?.BudgetOutlook);
 
