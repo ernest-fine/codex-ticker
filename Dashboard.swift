@@ -489,7 +489,7 @@ private struct CurrentSessionContent: View {
                 Text("Waiting for a current quota reading.")
             }
             if action != .pause, guidance?.weeklyRisk == true {
-                Text("At this pace, your weekly quota could run out before reset.")
+                Text("Weekly quota may run out before reset.")
             }
         }
     }

@@ -363,7 +363,7 @@ func sessionGuidance(for pace: Pace, quota: QuotaSample?, now: Date) -> SessionG
     if action == .pause {
         budgetOutlook = nil
     } else if projectedOverBudget {
-        budgetOutlook = "At this pace, your budget could run out before the session ends."
+        budgetOutlook = "Session budget may run out early."
     } else if let room = pace.sessionProjectedRoomToTarget {
         budgetOutlook = room < 0
             ? "At this pace, you’ll be close to your session target."
