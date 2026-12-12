@@ -18,7 +18,10 @@ struct RecommendationTests {
         presentsCarryoverCreditAndReturnsToUsage()
         usesACompactReadingAndKeepsTheExactTitle()
         matchesWeeklyBarColorsInBothAppearances()
-        print("13 pacing and quota display checks passed")
+        distinguishesMissingAndExpiredReadings()
+        scopesAdviceToTheVisibleReading()
+        onlyGroupsMatchingSessionShares()
+        print("16 pacing and quota display checks passed")
     }
 
     static func readsFastCapabilityWithoutGuessingFromModelNames() {
@@ -93,6 +96,47 @@ struct RecommendationTests {
         precondition(spent.showsRecommendation)
         precondition(spent.recommendation.hasPrefix("Weekly quota resets "))
         precondition(!dashboard(used: 25, deadlineHour: 13, workdays: []).showsRecommendation)
+    }
+
+    static func distinguishesMissingAndExpiredReadings() {
+        var missing = dashboardData(telemetry: nil, history: [], now: now, isRefreshing: true, isDemo: false)
+        precondition(missing.unavailableMessage == "Checking quota…")
+        missing.isRefreshing = false
+        missing.error = "Reading failed"
+        precondition(missing.unavailableMessage == "Weekly quota unavailable")
+
+        let reading = QuotaSample(observedAt: time(10), resetsAt: now, windowMinutes: 10080, usedPercent: 50)
+        let telemetry = Telemetry(quota: reading, shortQuota: nil, history: [], activity: nil,
+                                  models: [], source: "Last saved account reading", error: nil)
+        let expired = dashboardData(telemetry: telemetry, history: [], now: now, isRefreshing: false, isDemo: false)
+        precondition(expired.pace == nil && expired.unavailableMessage == "Waiting for reset data")
+    }
+
+    static func scopesAdviceToTheVisibleReading() {
+        let session = dashboard(used: 34, deadlineHour: 14, previousUsed: 25)
+        precondition(session.adviceLabel == "Session advice")
+        precondition(session.showsAdvice(for: .weekly, now: now))
+        let weekly = dashboard(used: 34, deadlineHour: 14, previousUsed: 20)
+        precondition(weekly.adviceLabel == "Weekly advice")
+        precondition(weekly.showsAdvice(for: .session, now: now))
+        let healthy = dashboard(used: 29, deadlineHour: 14, previousUsed: 25)
+        precondition(healthy.showsRecommendation && !healthy.showsAdvice(for: .weekly, now: now))
+        let credit = dashboard(used: 15, deadlineHour: 13)
+        precondition(credit.guidance?.action == .roomToSpeedUp)
+        precondition(!credit.showsAdvice(for: .session, now: now))
+        precondition(credit.inlineAdvice(for: .roomToSpeedUp) == credit.recommendationDetail)
+        let spent = dashboard(used: 100, deadlineHour: 13)
+        precondition(spent.adviceLabel == "Weekly limit reached")
+        precondition(spent.showsAdvice(for: .weekly, now: now))
+    }
+
+    static func onlyGroupsMatchingSessionShares() {
+        let sessions = dashboard(used: 29, deadlineHour: 14).pace!.sessions
+        precondition(sessions.count == 5)
+        precondition(DashboardFormat.commonShare(sessions) == DashboardFormat.percent(20))
+        let partial = dashboard(used: 29, deadlineHour: 13).pace!.sessions
+        precondition(DashboardFormat.commonShare(sessions + partial) == nil)
+        precondition(DashboardFormat.commonShare([]) == nil)
     }
 
     static func showsSessionBudgetOutlook() {

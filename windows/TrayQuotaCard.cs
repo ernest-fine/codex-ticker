@@ -94,8 +94,8 @@ internal sealed class TrayQuotaCard : IDisposable
         };
         marker = new Border
         {
-            Width = 2, Height = 11, HorizontalAlignment = HorizontalAlignment.Left,
-            Background = foreground, CornerRadius = new CornerRadius(1)
+            Width = 4, Height = 11, HorizontalAlignment = HorizontalAlignment.Left,
+            Background = foreground, BorderBrush = background, BorderThickness = new Thickness(1, 0, 1, 0)
         };
         graph.Children.Add(fill);
         graph.Children.Add(marker);
@@ -214,8 +214,8 @@ internal sealed class TrayQuotaCard : IDisposable
         fill.Width = graph.ActualWidth * Math.Clamp(amount, 0, 1);
         marker.Visibility = reading.Marker is null ? Visibility.Collapsed : Visibility.Visible;
         if (reading.Marker is { } mark)
-            marker.Margin = new Thickness(Math.Clamp(graph.ActualWidth * Math.Clamp(mark, 0, 1) - 1,
-                0, Math.Max(0, graph.ActualWidth - 2)), 0, 0, 0);
+            marker.Margin = new Thickness(Math.Clamp(graph.ActualWidth * Math.Clamp(mark, 0, 1) - marker.Width / 2,
+                0, Math.Max(0, graph.ActualWidth - marker.Width)), 0, 0, 0);
     }
 
     private void Position(bool moveToMonitor = false)

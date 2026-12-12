@@ -28,12 +28,13 @@ internal static class SettingsDialogs
         scope.Children.Add(editedDays);
         scope.Children.Add(entireWeek);
         AutomationProperties.SetName(scope, "Apply to");
-        var dayBar = new Grid { ColumnSpacing = 4 };
+        var dayBar = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
         AutomationProperties.SetName(dayBar, "Day");
         var offDay = Message();
         var fields = new ScrollViewer
         {
             MaxHeight = 300,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             HorizontalScrollMode = ScrollMode.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
@@ -45,7 +46,7 @@ internal static class SettingsDialogs
         actions.Children.Add(templates.SaveButton);
         actions.Children.Add(templates.ApplyButton);
         var weekNote = Message();
-        var error = Message();
+        var error = Message(reserveSpace: true);
         body.Children.Add(scope);
         body.Children.Add(dayBar);
         body.Children.Add(offDay);
@@ -55,6 +56,14 @@ internal static class SettingsDialogs
         body.Children.Add(error);
         var dialog = Create(root, "Edit sessions", "Save schedule", body);
         var dayButtons = new Dictionary<DayOfWeek, ToggleButton>();
+        Action<double>? layoutFields = null;
+        body.SizeChanged += (_, args) =>
+        {
+            double width = args.NewSize.Width;
+            scope.Orientation = width < 288 ? Orientation.Vertical : Orientation.Horizontal;
+            actions.Orientation = width < 400 ? Orientation.Vertical : Orientation.Horizontal;
+            layoutFields?.Invoke(width);
+        };
 
         string DayName(DayOfWeek day) => CultureInfo.CurrentCulture.DateTimeFormat.GetDayName(day);
 
@@ -71,7 +80,7 @@ internal static class SettingsDialogs
                 var invalid = Days.Where(day => !WorkSchedule.FromSessions(proposed.EntriesOn(day)).IsValid);
                 validation = $"Check {string.Join(", ", invalid.Select(DayName))}. {validation}";
             }
-            SetMessage(error, validation);
+            error.Text = validation ?? string.Empty;
             return valid;
         }
 
@@ -98,27 +107,22 @@ internal static class SettingsDialogs
             var sessions = draft.SessionsIn(list);
             if (sessions.Count == 0)
             {
+                layoutFields = null;
                 fields.Content = new TextBlock { Text = "No sessions" };
                 Validate();
                 return;
             }
 
-            var grid = new Grid { ColumnSpacing = 8, RowSpacing = 9 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 90 });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(106) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(106) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Place(grid, new TextBlock { Text = "Session name" }, 0, 0);
-            Place(grid, new TextBlock { Text = "Start" }, 0, 1);
-            Place(grid, new TextBlock { Text = "End" }, 0, 2);
+            var grid = new Grid { ColumnSpacing = 8 };
+            var headings = new[] { "Session name", "Start", "End" }.Select(text => new TextBlock { Text = text }).ToArray();
+            for (int i = 0; i < headings.Length; i++) Place(grid, headings[i], 0, i);
+            var rows = new List<(TextBox Name, TimePicker Start, TimePicker End, Button Remove)>();
 
             TextBox? focus = null;
             for (int index = 0; index < sessions.Count; index++)
             {
                 var session = sessions[index];
                 int row = index + 1;
-                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 var name = new TextBox
                 {
                     Text = session.Name, PlaceholderText = "Session name", MinWidth = 0
@@ -145,12 +149,59 @@ internal static class SettingsDialogs
                     Render(remaining.Count == 0 ? null : remaining[Math.Min(removed, remaining.Count - 1)].Id);
                     if (remaining.Count == 0) add.Focus(FocusState.Programmatic);
                 };
-                Place(grid, name, row, 0);
-                Place(grid, start, row, 1);
-                Place(grid, end, row, 2);
-                Place(grid, remove, row, 3);
+                rows.Add((name, start, end, remove));
+                grid.Children.Add(name);
+                grid.Children.Add(start);
+                grid.Children.Add(end);
+                grid.Children.Add(remove);
                 if (session.Id == focusSession) focus = name;
             }
+            // Reposition the existing controls on resize so in-progress edits and focus survive.
+            void Layout(double width)
+            {
+                var (columns, rowsPerSession) = width switch
+                {
+                    <= 0 or >= 384 => (4, 1),
+                    >= 280 => (3, 2),
+                    _ => (2, 3)
+                };
+                if (grid.ColumnDefinitions.Count == columns) return;
+                bool compact = columns < 4;
+                bool stacked = columns == 2;
+                grid.ColumnDefinitions.Clear();
+                grid.ColumnDefinitions.Add(new ColumnDefinition());
+                if (columns == 3) grid.ColumnDefinitions.Add(new ColumnDefinition());
+                if (!compact)
+                {
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(106) });
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(106) });
+                }
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                grid.RowDefinitions.Clear();
+                grid.RowSpacing = compact ? 4 : 8;
+                foreach (var heading in headings) heading.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                if (!compact) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                foreach (var (name, start, end, remove) in rows)
+                {
+                    int row = grid.RowDefinitions.Count;
+                    for (int i = 0; i < rowsPerSession; i++)
+                        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    Grid.SetRow(name, row);
+                    Grid.SetColumnSpan(name, compact ? columns - 1 : 1);
+                    Grid.SetRow(remove, row);
+                    Grid.SetColumn(remove, columns - 1);
+                    Grid.SetRow(start, compact ? row + 1 : row);
+                    Grid.SetColumn(start, compact ? 0 : 1);
+                    Grid.SetRow(end, row + rowsPerSession - 1);
+                    Grid.SetColumn(end, columns - 2);
+                    Grid.SetColumnSpan(start, stacked ? 2 : 1);
+                    Grid.SetColumnSpan(end, stacked ? 2 : 1);
+                    start.Header = compact ? "Start" : null;
+                    end.Header = compact ? "End" : null;
+                }
+            }
+            layoutFields = Layout;
+            Layout(body.ActualWidth);
             if (focus is not null)
             {
                 focus.Loaded += (_, _) =>
@@ -167,7 +218,6 @@ internal static class SettingsDialogs
         for (int index = 0; index < Days.Length; index++)
         {
             var day = Days[index];
-            dayBar.ColumnDefinitions.Add(new ColumnDefinition());
             var name = DayName(day);
             var button = new ToggleButton
             {
@@ -184,8 +234,9 @@ internal static class SettingsDialogs
                 Render();
             };
             dayButtons.Add(day, button);
-            Place(dayBar, button, 0, index);
+            dayBar.Children.Add(button);
         }
+        ArrangeDays(dayBar, 7, 4, 320);
         editedDays.Click += (_, _) =>
         {
             draft.SelectScope(ScheduleScope.EditedDays);
@@ -213,12 +264,7 @@ internal static class SettingsDialogs
     public static async Task<DayOfWeek[]?> EditWorkdaysAsync(XamlRoot root, IReadOnlyList<DayOfWeek> workdays)
     {
         var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        for (int index = 0; index < (Days.Length + 1) / 2; index++)
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        var options = Days.Select((day, index) =>
+        var options = Days.Select(day =>
         {
             var name = CultureInfo.CurrentCulture.DateTimeFormat.GetDayName(day);
             var label = new TextBlock { Text = name, FontSize = 15, TextWrapping = TextWrapping.Wrap };
@@ -243,7 +289,7 @@ internal static class SettingsDialogs
             tile.Checked += (_, _) => RenderSelection();
             tile.Unchecked += (_, _) => RenderSelection();
             RenderSelection();
-            Place(grid, tile, index / 2, index % 2);
+            grid.Children.Add(tile);
             return tile;
 
             void RenderSelection()
@@ -252,6 +298,7 @@ internal static class SettingsDialogs
                 label.FontWeight = tile.IsChecked == true ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
             }
         }).ToArray();
+        ArrangeDays(grid, 2, 1, 304);
 
         var body = new StackPanel { Spacing = 12 };
         body.Children.Add(new TextBlock { Text = "Choose which days count toward your quota plan.", FontSize = 15, TextWrapping = TextWrapping.Wrap });
@@ -273,7 +320,7 @@ internal static class SettingsDialogs
         var date = new CalendarDatePicker { Header = "Date", Date = initial };
         var time = HourPicker("Time", (int)initial.TimeOfDay.TotalMinutes);
         time.Header = "Time";
-        var error = Message();
+        var error = Message(reserveSpace: true);
         var scheduled = new TextBlock { TextWrapping = TextWrapping.Wrap };
         body.Children.Add(scheduled);
         body.Children.Add(date);
@@ -300,7 +347,7 @@ internal static class SettingsDialogs
                 : reset is null || proposed >= reset ? "Choose a time before the scheduled account reset." : null;
             // A refresh can move the reset while the dialog is open. Recheck it on Save.
             dialog.IsPrimaryButtonEnabled = future;
-            SetMessage(error, message);
+            error.Text = message ?? string.Empty;
             return message is null;
         }
 
@@ -341,9 +388,35 @@ internal static class SettingsDialogs
 
     private static int Minutes(TimePicker picker) => (int)picker.Time.TotalMinutes;
 
-    private static TextBlock Message()
+    private static void ArrangeDays(Grid grid, int wide, int narrow, double breakpoint)
     {
-        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        grid.SizeChanged += (_, args) => Layout(args.NewSize.Width < breakpoint ? narrow : wide);
+        Layout(wide);
+
+        void Layout(int columns)
+        {
+            if (grid.ColumnDefinitions.Count == columns) return;
+            grid.ColumnDefinitions.Clear();
+            grid.RowDefinitions.Clear();
+            for (int i = 0; i < columns; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
+            for (int i = 0; i < grid.Children.Count; i++)
+            {
+                if (i % columns == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var button = (ToggleButton)grid.Children[i];
+                Grid.SetRow(button, i / columns);
+                Grid.SetColumn(button, i % columns);
+            }
+        }
+    }
+
+    private static TextBlock Message(bool reserveSpace = false)
+    {
+        var message = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = reserveSpace ? 40 : 0,
+            Visibility = reserveSpace ? Visibility.Visible : Visibility.Collapsed
+        };
         AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
         return message;
     }

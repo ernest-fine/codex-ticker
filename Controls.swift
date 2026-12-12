@@ -11,7 +11,6 @@ enum Graphite {
     static let line = adaptive(0xdce1dc, 0x3b443e)
     static let selection = adaptive(0xe6ebe6, 0x353e37)
     static let hero = adaptive(0xfdfefc, 0x222723)
-    static let inset = adaptive(0xedf0eb, 0x2e3630)
     static let track = adaptive(0xe8ece8, 0x48554e)
     static let quotaCredit = adaptive(0x4e7ca9, 0xa3c9ed)
     static let quotaUsage = adaptive(0x468464, 0xa0d5af)
@@ -25,6 +24,7 @@ enum Graphite {
     static let primary = adaptive(0x263b2d, 0xd7eadb)
     static let primaryInk = adaptive(0xffffff, 0x17241a)
     static let focus = adaptive(0x37774e, 0xa3c9a8)
+    static let controlHeight: CGFloat = 34
 
     private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -94,6 +94,15 @@ extension View {
         textFieldStyle(.plain)
             .modifier(GraphiteFieldChrome())
     }
+
+    func graphiteFocusRing(_ focused: Bool, shape: RoundedRectangle) -> some View {
+        overlay {
+            if focused {
+                shape.inset(by: -2).stroke(Graphite.focus, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
 }
 
 private struct GraphiteButtonStyle: ButtonStyle {
@@ -117,13 +126,14 @@ private struct GraphiteButtonStyle: ButtonStyle {
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(role.text)
                 .padding(.horizontal, 10)
-                .frame(minHeight: 32)
+                .frame(minHeight: Graphite.controlHeight)
                 .background(role.fill(highlighted: highlighted), in: shape)
                 .overlay {
-                    shape.strokeBorder(isFocused ? Graphite.focus : role.border, lineWidth: isFocused ? 2 : 1)
+                    shape.strokeBorder(role.border)
                         .allowsHitTesting(false)
                 }
                 .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.48)
+                .graphiteFocusRing(isFocused, shape: shape)
                 .contentShape(.rect)
                 .onHover { isHovered = $0 }
         }
@@ -144,7 +154,7 @@ struct GraphiteSegments<Value: Hashable>: View {
     }
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             ForEach(options.indices, id: \.self) { index in
                 let (title, value) = options[index]
                 Button(title) { selection = value }
@@ -185,15 +195,11 @@ struct GraphiteSegments<Value: Hashable>: View {
             let shape = RoundedRectangle(cornerRadius: 6)
             configuration.label
                 .font(.callout.weight(selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Graphite.ink : Graphite.muted)
+                .foregroundStyle(selected ? Graphite.primaryInk : Graphite.muted)
                 .padding(.horizontal, 9)
                 .frame(minHeight: 24)
-                .background(selected ? Graphite.hero : configuration.isPressed ? Graphite.selection : .clear, in: shape)
-                .overlay {
-                    shape.strokeBorder(focused ? Graphite.focus : selected ? Graphite.line : .clear,
-                                       lineWidth: focused ? 2 : 1)
-                        .allowsHitTesting(false)
-                }
+                .background(selected ? Graphite.primary : configuration.isPressed ? Graphite.selection : .clear, in: shape)
+                .graphiteFocusRing(focused, shape: shape)
                 .contentShape(.rect)
         }
     }
@@ -208,52 +214,38 @@ private struct GraphiteFieldChrome: ViewModifier {
             .focused($isFocused)
             .font(.callout)
             .padding(.horizontal, 8)
-            .frame(minHeight: 34)
+            .frame(minHeight: Graphite.controlHeight)
             .background(Graphite.field, in: shape)
             .overlay {
-                shape.strokeBorder(isFocused ? Graphite.focus : Graphite.line, lineWidth: isFocused ? 2 : 1)
+                shape.strokeBorder(Graphite.line)
                     .allowsHitTesting(false)
             }
+            .graphiteFocusRing(isFocused, shape: shape)
+    }
+}
+
+struct ValidationMessage: View {
+    let message: String?
+    var minimumLines = 1
+
+    var body: some View {
+        Text(message ?? " ")
+            .font(.callout)
+            .foregroundStyle(Graphite.risk)
+            .lineLimit(minimumLines...)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityHidden(message == nil)
     }
 }
 
 extension PaceAction {
-    func pillColors(dark: Bool) -> (background: NSColor, text: NSColor) {
-        let colors: (UInt32, UInt32) = switch (self, dark) {
-        case (.keepPace, false), (.roomToSpeedUp, false): (0xddeee2, 0x205c39)
-        case (.keepPace, true), (.roomToSpeedUp, true): (0x254931, 0xc5ecd0)
-        case (.slowDown, false): (0xffebbd, 0x6b4600)
-        case (.slowDown, true): (0x604817, 0xffe4a7)
-        case (.pause, false): (0xfbdce0, 0x8c2434)
-        case (.pause, true): (0x642d37, 0xffd0d8)
-        case (_, false): (0xe5e7e5, 0x404740)
-        case (_, true): (0x3a413b, 0xe0e6e1)
+    var headingColor: Color {
+        switch self {
+        case .keepPace, .roomToSpeedUp: Graphite.onPace
+        case .slowDown: Graphite.caution
+        case .pause: Graphite.risk
+        case .checkUsage, .awaitingReadings, .offHours: Graphite.muted
         }
-        func color(_ rgb: UInt32) -> NSColor {
-            NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
-                    blue: CGFloat(rgb & 255) / 255, alpha: 1)
-        }
-        return (color(colors.0), color(colors.1))
-    }
-}
-
-struct PaceStatusPill: View {
-    let action: PaceAction
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let colors = action.pillColors(dark: colorScheme == .dark)
-        HStack(spacing: 7) {
-            Circle()
-                .frame(width: 7, height: 7)
-                .accessibilityHidden(true)
-            Text(action.title)
-                .font(.system(size: 16, weight: .semibold))
-        }
-        .foregroundStyle(Color(nsColor: colors.text))
-        .padding(.horizontal, 11)
-        .padding(.vertical, 4)
-        .background(Color(nsColor: colors.background), in: Capsule())
     }
 }
 
