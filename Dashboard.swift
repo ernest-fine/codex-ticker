@@ -39,7 +39,12 @@ struct DashboardData {
     func showsAdvice(for focus: HeroFocus, now: Date) -> Bool {
         guard showsRecommendation else { return false }
         let action = focus == .session ? guidance?.action : quota.map { PaceAction.weekly(pace: pace, quota: $0, now: now) }
-        return recommendation != action?.title
+        return inlineAdvice(for: action) == nil
+    }
+
+    func inlineAdvice(for action: PaceAction?) -> String? {
+        guard recommendationTone == .healthy, action == .keepPace || action == .roomToSpeedUp else { return nil }
+        return recommendationDetail
     }
 }
 
@@ -491,8 +496,8 @@ private struct CurrentSessionContent: View {
             if action != .pause, guidance?.weeklyRisk == true {
                 Text("Weekly quota may run out before reset.")
             }
-            if data.recommendation == action.title {
-                Text(data.recommendationDetail)
+            if let detail = data.inlineAdvice(for: action) {
+                Text(detail)
                     .foregroundStyle(Graphite.muted)
             }
         }
@@ -779,8 +784,7 @@ private struct WeeklyQuotaContent: View {
         return HeroGuidancePanel(action: action, title: sessionWarning && action == .keepPace ? "On pace this week" : nil) {
             switch action {
             case .keepPace, .roomToSpeedUp:
-                Text(data.recommendation == action.title ? data.recommendationDetail
-                     : "Your recent pace fits your remaining weekly quota.")
+                Text(data.inlineAdvice(for: action) ?? "Your recent pace fits your remaining weekly quota.")
             case .slowDown:
                 if let exhaustionDate = pace?.exhaustionDate {
                     Text("At this pace, you could reach your weekly limit \(DashboardFormat.dateTime(exhaustionDate)).")

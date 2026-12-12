@@ -202,19 +202,19 @@ internal sealed class MainWindow : Window
         sessionMode.IsChecked = !showWeekly;
         weeklyMode.IsChecked = showWeekly;
         heroContent.Children.Clear();
-        string? action = null;
+        bool adviceIncluded = false;
         if (state.Quota is not { } quota || quota.ObservedAt > renderedNow)
         {
             Set(heroTitle, showWeekly ? "Weekly quota" : "Current session");
             Set(heroSubtitle, null);
             heroContent.Children.Add(Text(refreshing ? "Checking quota…" : "Weekly quota unavailable", 22, strong: true));
         }
-        else action = showWeekly ? RenderWeekly(state, quota) : RenderSession(state);
+        else adviceIncluded = showWeekly ? RenderWeekly(state, quota) : RenderSession(state);
 
         Set(shortQuota, state.ShortQuota is { } shortWindow
             ? $"{Duration(TimeSpan.FromMinutes(shortWindow.WindowMinutes))} limit · {Percent(shortWindow.UsedPercent)} used · Resets {Stamp(shortWindow.ResetsAt)}"
             : null);
-        suggestion.Visibility = state.ShowsRecommendation && state.Recommendation != action
+        suggestion.Visibility = state.ShowsRecommendation && !adviceIncluded
             ? Visibility.Visible : Visibility.Collapsed;
         Set(suggestionLabel, state.Quota?.UsedPercent >= 100 ? state.Status
             : state.Warning is not { } warning ? "Pacing advice"
@@ -224,7 +224,7 @@ internal sealed class MainWindow : Window
         Set(suggestionDetail, repeatsPause ? null : state.RecommendationDetail);
     }
 
-    private string? RenderSession(DashboardData state)
+    private bool RenderSession(DashboardData state)
     {
         var now = renderedNow;
         if (state.Pace is not { } pace || pace.CurrentSession is not { } session || now < session.Start || now >= session.End)
@@ -235,7 +235,7 @@ internal sealed class MainWindow : Window
             {
                 heroContent.Children.Add(Text(state.Quota?.ResetsAt <= now ? "Waiting for reset data"
                     : "Session usage unavailable", 22, strong: true));
-                return null;
+                return false;
             }
 
             var next = state.Pace.Sessions.FirstOrDefault(item => item.Start > now);
@@ -243,7 +243,7 @@ internal sealed class MainWindow : Window
                 state.Pace.Sessions.Any(item => item.End <= now && WorkClock.Day(item.End) == WorkClock.Day(now));
             heroContent.Children.Add(Text(between ? "Between sessions" : "Outside work hours", 22, strong: true));
             if (next is not null) heroContent.Children.Add(Text($"Next {next.Template.Name} · {Day(WorkClock.Day(next.Start))} · {Range(next)}", secondary: true));
-            return null;
+            return false;
         }
 
         Set(heroTitle, session.Template.Name);
@@ -287,10 +287,11 @@ internal sealed class MainWindow : Window
             details.Children.Add(Text("Weekly quota may run out before reset.", 16));
         if (pace.SessionBudget is null && action != SessionAction.CheckUsage)
             details.Children.Add(Text("Session percentages need a reading near the start of the session.", 16));
-        var label = Planner.ActionLabel(action);
-        if (label == state.Recommendation)
+        bool inlineAdvice = state.ShowsRecommendation && state.Warning is null &&
+            action is SessionAction.KeepPace or SessionAction.RoomToSpeedUp;
+        if (inlineAdvice)
             details.Children.Add(Text(state.RecommendationDetail, 16, secondary: true));
-        heroContent.Children.Add(Pair(readout, GuidancePanel(label, details,
+        heroContent.Children.Add(Pair(readout, GuidancePanel(Planner.ActionLabel(action), details,
             action switch
             {
                 SessionAction.SlowDown => caution,
@@ -298,10 +299,10 @@ internal sealed class MainWindow : Window
                 SessionAction.KeepPace or SessionAction.RoomToSpeedUp => onPace,
                 _ => muted,
             }), 600, firstWeight: 1.32));
-        return label;
+        return inlineAdvice;
     }
 
-    private string RenderWeekly(DashboardData state, QuotaSample quota)
+    private bool RenderWeekly(DashboardData state, QuotaSample quota)
     {
         Set(heroTitle, "Weekly quota");
         var pace = state.Pace;
@@ -321,7 +322,8 @@ internal sealed class MainWindow : Window
         if (!lastReading)
             readout.Children.Add(QuotaNote($"{Percent(preferences.ShowUsed ? 100 - quota.UsedPercent : quota.UsedPercent)} of weekly quota",
                 preferences.ShowUsed ? "remaining" : "used so far"));
-        if (label == state.Recommendation) message = state.RecommendationDetail;
+        bool inlineAdvice = tone == onPace && state.ShowsRecommendation && state.Warning is null;
+        if (inlineAdvice) message = state.RecommendationDetail;
         if (tone == onPace && state.Warning is not null) label = "On pace this week";
         heroContent.Children.Add(Pair(readout, GuidancePanel(label, Text(message, 16), tone),
             600, firstWeight: 1.32));
@@ -361,7 +363,7 @@ internal sealed class MainWindow : Window
         forecast.Expanding += (_, _) => weeklyDetailsExpanded = true;
         forecast.Collapsed += (_, _) => weeklyDetailsExpanded = false;
         heroContent.Children.Add(forecast);
-        return label;
+        return inlineAdvice;
     }
 
     private (string Label, string Message, Brush Tone) WeeklyAdvice(QuotaSample quota, Pace? pace)
