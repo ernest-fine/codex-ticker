@@ -24,14 +24,14 @@ internal sealed class SessionTemplateControls
 
         var name = new TextBox { PlaceholderText = "Template name" };
         AutomationProperties.SetName(name, "Template name");
-        var error = new TextBlock { Text = "A template with this name already exists.", TextWrapping = TextWrapping.Wrap };
+        var error = new TextBlock { MinHeight = 40, TextWrapping = TextWrapping.Wrap };
         AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Polite);
         var save = new Button { Content = "Save template" };
         var cancel = new Button { Content = "Cancel" };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         actions.Children.Add(cancel);
         actions.Children.Add(save);
-        var form = new StackPanel { Spacing = 8, MinWidth = 240 };
+        var form = new StackPanel { Spacing = 8, Width = 240 };
         form.Children.Add(name);
         form.Children.Add(error);
         form.Children.Add(actions);
@@ -44,7 +44,7 @@ internal sealed class SessionTemplateControls
         void ValidateName()
         {
             bool duplicate = NameExists();
-            error.Visibility = duplicate ? Visibility.Visible : Visibility.Collapsed;
+            error.Text = duplicate ? "A template with this name already exists." : string.Empty;
             save.IsEnabled = !duplicate && !string.IsNullOrWhiteSpace(name.Text);
         }
 

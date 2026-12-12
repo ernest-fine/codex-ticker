@@ -24,13 +24,9 @@ internal sealed class MainWindow : Window
     private readonly SolidColorBrush muted = new();
     private readonly SolidColorBrush line = new();
     private readonly SolidColorBrush selection = new();
-    private readonly SolidColorBrush inset = new();
     private readonly SolidColorBrush onPace = new();
     private readonly SolidColorBrush caution = new();
     private readonly SolidColorBrush risk = new();
-    private readonly SolidColorBrush healthyBadge = new();
-    private readonly SolidColorBrush cautionBadge = new();
-    private readonly SolidColorBrush riskBadge = new();
     private readonly ThemeSettings appearance;
     private readonly UISettings systemColors = new();
     private readonly Button refresh = new() { Content = "Refresh" };
@@ -103,14 +99,8 @@ internal sealed class MainWindow : Window
         };
         planScroller.SizeChanged += (_, _) => SizePlanColumns();
         AutomationProperties.SetName(planScroller, "Work sessions table");
-        var nextTurn = new Grid { ColumnSpacing = 12 };
-        nextTurn.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        nextTurn.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        nextTurn.Children.Add(suggestionLabel);
         var suggestionCopy = Stack(4, suggestionText, suggestionDetail);
-        Grid.SetColumn(suggestionCopy, 1);
-        nextTurn.Children.Add(suggestionCopy);
-        suggestion = Stack(10, Rule(), nextTurn);
+        suggestion = Stack(10, Rule(), Pair(suggestionLabel, suggestionCopy, 420, firstAuto: true));
 
         used.Click += (_, _) => SetQuotaMode(true);
         left.Click += (_, _) => SetQuotaMode(false);
@@ -136,10 +126,9 @@ internal sealed class MainWindow : Window
         AutomationProperties.SetHeadingLevel(heroTitle, AutomationHeadingLevel.Level2);
         ToolTipService.SetToolTip(refresh, "Check for the latest Codex usage");
 
-        var controls = Horizontal(8, settings, workdays, refresh);
-        var header = Pair(Stack(3, title, timestamp), controls, 490);
-        var heroControls = Horizontal(8, ModeSelector("Focus", sessionMode, weeklyMode), ModeSelector("Quota view", used, left));
-        var heroHeader = Pair(Stack(3, heroTitle, heroSubtitle), heroControls, 500);
+        var header = Header(Stack(3, title, timestamp), settings, workdays, refresh);
+        var heroHeader = Header(Stack(3, heroTitle, heroSubtitle),
+            ModeSelector("Quota period", sessionMode, weeklyMode), ModeSelector("Quota view", used, left));
         var mainCard = Card(Stack(15, heroHeader, heroContent, shortQuota, suggestion), hero, 22);
         var planTitle = Text("Work sessions", 19, strong: true);
         AutomationProperties.SetHeadingLevel(planTitle, AutomationHeadingLevel.Level2);
@@ -147,7 +136,7 @@ internal sealed class MainWindow : Window
             planEmpty, planScroller), panel, 17);
         var content = new Border
         {
-            Child = Stack(14, header, mainCard, error, planCard, Card(footer, panel, 16)),
+            Child = Stack(14, header, mainCard, error, planCard, footer),
             Padding = new Thickness(20),
             MaxWidth = 1064,
         };
@@ -213,23 +202,29 @@ internal sealed class MainWindow : Window
         sessionMode.IsChecked = !showWeekly;
         weeklyMode.IsChecked = showWeekly;
         heroContent.Children.Clear();
-        if (showWeekly) RenderWeekly(state);
-        else RenderSession(state);
+        string? action = null;
+        if (state.Quota is not { } quota || quota.ObservedAt > renderedNow)
+        {
+            Set(heroTitle, showWeekly ? "Weekly quota" : "Current session");
+            Set(heroSubtitle, null);
+            heroContent.Children.Add(Text(refreshing ? "Checking quota…" : "Weekly quota unavailable", 22, strong: true));
+        }
+        else action = showWeekly ? RenderWeekly(state, quota) : RenderSession(state);
 
         Set(shortQuota, state.ShortQuota is { } shortWindow
             ? $"{Duration(TimeSpan.FromMinutes(shortWindow.WindowMinutes))} limit · {Percent(shortWindow.UsedPercent)} used · Resets {Stamp(shortWindow.ResetsAt)}"
             : null);
-        suggestion.Visibility = state.ShowsRecommendation ? Visibility.Visible : Visibility.Collapsed;
-        Set(suggestionLabel, state.Quota?.UsedPercent >= 100 ? state.Status : "Pacing advice");
+        suggestion.Visibility = state.ShowsRecommendation && state.Recommendation != action
+            ? Visibility.Visible : Visibility.Collapsed;
+        Set(suggestionLabel, state.Quota?.UsedPercent >= 100 ? state.Status
+            : state.Warning is not { } warning ? "Pacing advice"
+            : warning.Key.StartsWith("weekly.", StringComparison.Ordinal) ? "Weekly advice" : "Session advice");
         Set(suggestionText, state.Recommendation);
-        bool showDetail = state.Guidance?.Action == SessionAction.SlowDown ||
-            state.Warning?.Key.StartsWith("weekly.", StringComparison.Ordinal) == true;
-        Set(suggestionDetail, showDetail ? state.RecommendationDetail : null);
-        AutomationProperties.SetHelpText(suggestionText, state.RecommendationDetail);
-        ToolTipService.SetToolTip(suggestionText, string.IsNullOrWhiteSpace(state.RecommendationDetail) ? null : state.RecommendationDetail);
+        bool repeatsPause = state.Quota?.UsedPercent >= 100 || (!showWeekly && state.Guidance?.Action == SessionAction.Pause);
+        Set(suggestionDetail, repeatsPause ? null : state.RecommendationDetail);
     }
 
-    private void RenderSession(DashboardData state)
+    private string? RenderSession(DashboardData state)
     {
         var now = renderedNow;
         if (state.Pace is not { } pace || pace.CurrentSession is not { } session || now < session.Start || now >= session.End)
@@ -238,8 +233,9 @@ internal sealed class MainWindow : Window
             Set(heroSubtitle, null);
             if (state.Pace is null)
             {
-                heroContent.Children.Add(Text(refreshing ? "Checking quota…" : "Checking quota", 22, strong: true));
-                return;
+                heroContent.Children.Add(Text(state.Quota?.ResetsAt <= now ? "Waiting for reset data"
+                    : "Session usage unavailable", 22, strong: true));
+                return null;
             }
 
             var next = state.Pace.Sessions.FirstOrDefault(item => item.Start > now);
@@ -247,7 +243,7 @@ internal sealed class MainWindow : Window
                 state.Pace.Sessions.Any(item => item.End <= now && WorkClock.Day(item.End) == WorkClock.Day(now));
             heroContent.Children.Add(Text(between ? "Between sessions" : "Outside work hours", 22, strong: true));
             if (next is not null) heroContent.Children.Add(Text($"Next {next.Template.Name} · {Day(WorkClock.Day(next.Start))} · {Range(next)}", secondary: true));
-            return;
+            return null;
         }
 
         Set(heroTitle, session.Template.Name);
@@ -291,41 +287,43 @@ internal sealed class MainWindow : Window
             details.Children.Add(Text("Weekly quota may run out before reset.", 16));
         if (pace.SessionBudget is null && action != SessionAction.CheckUsage)
             details.Children.Add(Text("Session percentages need a reading near the start of the session.", 16));
-        heroContent.Children.Add(Pair(readout, GuidancePanel(Planner.ActionLabel(action), details,
+        var label = Planner.ActionLabel(action);
+        if (label == state.Recommendation)
+            details.Children.Add(Text(state.RecommendationDetail, 16, secondary: true));
+        heroContent.Children.Add(Pair(readout, GuidancePanel(label, details,
             action switch
             {
-                SessionAction.SlowDown => cautionBadge,
-                SessionAction.Pause => riskBadge,
-                SessionAction.KeepPace or SessionAction.RoomToSpeedUp => healthyBadge,
-                _ => selection,
+                SessionAction.SlowDown => caution,
+                SessionAction.Pause => risk,
+                SessionAction.KeepPace or SessionAction.RoomToSpeedUp => onPace,
+                _ => muted,
             }), 600, firstWeight: 1.32));
+        return label;
     }
 
-    private void RenderWeekly(DashboardData state)
+    private string RenderWeekly(DashboardData state, QuotaSample quota)
     {
         Set(heroTitle, "Weekly quota");
-        if (state.Quota is not { } quota)
-        {
-            Set(heroSubtitle, null);
-            heroContent.Children.Add(Text(refreshing ? "Checking quota…" : "Weekly quota unavailable", 22, strong: true));
-            return;
-        }
-
         var pace = state.Pace;
         var existing = preferences.ResetTarget;
         var activeDeadline = existing?.ActiveDeadline(renderedNow, quota.ResetsAt);
-        Set(heroSubtitle, activeDeadline is { } deadline
-            ? $"Reset target {Stamp(deadline)}"
+        bool expired = quota.ResetsAt <= renderedNow;
+        Set(heroSubtitle, expired ? $"Window ended {Stamp(quota.ResetsAt)}"
+            : activeDeadline is { } deadline ? $"Reset target {Stamp(deadline)}"
             : $"Resets {Day(WorkClock.Day(quota.ResetsAt))} at {Time(quota.ResetsAt)}");
         double? target = pace is { Sessions.Count: > 0 } ? pace.TargetPercent : null;
         string kind = preferences.ShowUsed ? "used" : "left";
-        var (badge, message, badgeColor) = WeeklyAdvice(quota, pace);
-        var readout = Stack(12,
-            Readings($"Weekly quota {kind}", Oriented(quota.UsedPercent), target),
-            Progress($"Weekly quota {kind}", quota.UsedPercent, target, badgeColor == healthyBadge ? onPace : null),
-            QuotaNote($"{Percent(preferences.ShowUsed ? 100 - quota.UsedPercent : quota.UsedPercent)} of weekly quota",
+        var (label, message, tone) = WeeklyAdvice(quota, pace);
+        bool lastReading = expired || IsStale(quota, renderedNow);
+        string readingLabel = lastReading ? $"Last reading · {kind}" : $"Weekly quota {kind}";
+        var readout = Stack(12, Readings(readingLabel, Oriented(quota.UsedPercent), target),
+            Progress(readingLabel, quota.UsedPercent, target, tone == onPace ? onPace : null));
+        if (!lastReading)
+            readout.Children.Add(QuotaNote($"{Percent(preferences.ShowUsed ? 100 - quota.UsedPercent : quota.UsedPercent)} of weekly quota",
                 preferences.ShowUsed ? "remaining" : "used so far"));
-        heroContent.Children.Add(Pair(readout, GuidancePanel(badge, Text(message, 16), badgeColor),
+        if (label == state.Recommendation) message = state.RecommendationDetail;
+        if (tone == onPace && state.Warning is not null) label = "On pace this week";
+        heroContent.Children.Add(Pair(readout, GuidancePanel(label, Text(message, 16), tone),
             600, firstWeight: 1.32));
 
         var detail = Stack(10);
@@ -363,41 +361,31 @@ internal sealed class MainWindow : Window
         forecast.Expanding += (_, _) => weeklyDetailsExpanded = true;
         forecast.Collapsed += (_, _) => weeklyDetailsExpanded = false;
         heroContent.Children.Add(forecast);
+        return label;
     }
 
-    private (string Label, string Message, Brush Badge) WeeklyAdvice(QuotaSample quota, Pace? pace)
+    private (string Label, string Message, Brush Tone) WeeklyAdvice(QuotaSample quota, Pace? pace)
     {
-        if (quota.ResetsAt <= renderedNow || quota.ObservedAt > renderedNow || IsStale(quota, renderedNow))
-            return ("Check usage", "Refresh to see your current weekly pace.", selection);
+        if (quota.ResetsAt <= renderedNow)
+            return ("Waiting for reset data", "Refresh for a reading from the new quota window.", muted);
+        if (IsStale(quota, renderedNow))
+            return ("Check usage", "Refresh to see your current weekly pace.", muted);
         if (quota.UsedPercent >= 100)
-            return ("Pause", "You’ve reached your weekly quota limit.", riskBadge);
+            return ("Pause", "You’ve reached your weekly quota limit.", risk);
         if (pace is null || pace.RemainingWorkHours == 0)
-            return ("Off hours", "No work hours are scheduled before your next reset.", selection);
+            return ("Off hours", "No work hours are scheduled before your next reset.", muted);
         if (pace.ProjectedPercent is not { } projection)
-            return ("Checking", "Waiting for more usage readings during work hours.", selection);
+            return ("Checking", "Waiting for more usage readings during work hours.", muted);
         if (projection >= 100)
-            return ("Slow down", "At this pace, you could reach your weekly limit before reset.", cautionBadge);
-        return ("Keep this pace", "Your recent pace fits your remaining weekly quota.", healthyBadge);
+            return ("Slow down", "At this pace, you could reach your weekly limit before reset.", caution);
+        return ("Keep this pace", "Your recent pace fits your remaining weekly quota.", onPace);
     }
 
-    private Border GuidancePanel(string title, FrameworkElement detail, Brush badgeColor)
+    private StackPanel GuidancePanel(string title, FrameworkElement detail, Brush tone)
     {
-        var badge = new Border
-        {
-            Child = Text(title, 16, strong: true),
-            Background = badgeColor,
-            CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(10, 4, 10, 4),
-            HorizontalAlignment = HorizontalAlignment.Left,
-        };
-        return new Border
-        {
-            Child = Stack(8, badge, detail),
-            Padding = new Thickness(16),
-            CornerRadius = new CornerRadius(12),
-            Background = inset,
-            VerticalAlignment = VerticalAlignment.Top,
-        };
+        var heading = Text(title, 18, strong: true);
+        heading.Foreground = tone;
+        return Stack(6, heading, detail);
     }
 
     private TextBlock QuotaNote(string amount, string detail)
@@ -410,16 +398,24 @@ internal sealed class MainWindow : Window
 
     private FrameworkElement Readings(string usageLabel, string usage, double? target, string? change = null)
     {
-        var main = Stack(2, Text(usageLabel, 16, secondary: true), Text(usage, 54, strong: true));
+        var amount = new Viewbox
+        {
+            Child = Text(usage, 54, strong: true),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            StretchDirection = StretchDirection.DownOnly
+        };
+        var main = Stack(2, Text(usageLabel, 16, secondary: true), amount);
         FrameworkElement readings = main;
         if (target is { } value && double.IsFinite(value))
         {
             var label = Text($"Target {(preferences.ShowUsed ? "used" : "left")} by now", 16, secondary: true);
             var number = Text(Oriented(value), 36, strong: true);
-            label.TextAlignment = number.TextAlignment = TextAlignment.Right;
             var planned = Stack(2, label, number);
             planned.VerticalAlignment = VerticalAlignment.Bottom;
-            readings = Pair(main, planned, 224);
+            const double breakpoint = 360;
+            readings = Pair(main, planned, breakpoint);
+            readings.SizeChanged += (_, args) => label.TextAlignment = number.TextAlignment =
+                args.NewSize.Width >= breakpoint ? TextAlignment.Right : TextAlignment.Left;
         }
         return change is null ? readings : Stack(2, readings, Text(change, 14, secondary: true));
     }
@@ -440,9 +436,14 @@ internal sealed class MainWindow : Window
         var track = new Grid { Height = 13 };
         track.Children.Add(progress);
         double fraction = Math.Clamp((preferences.ShowUsed ? value : 100 - value) / 100, 0, 1);
-        var marker = new Border { Background = ink, Width = 2, Height = 12, HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false };
+        var marker = new Border
+        {
+            Background = ink, Width = 4, Height = 12, BorderThickness = new Thickness(1, 0, 1, 0),
+            BorderBrush = hero, HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false
+        };
         track.Children.Add(marker);
-        track.SizeChanged += (_, args) => marker.Margin = new Thickness(Math.Max(0, (args.NewSize.Width - 2) * fraction), 0, 0, 0);
+        track.SizeChanged += (_, args) => marker.Margin = new Thickness(Math.Clamp(args.NewSize.Width * fraction - marker.Width / 2,
+            0, Math.Max(0, args.NewSize.Width - marker.Width)), 0, 0, 0);
         return track;
     }
 
@@ -476,13 +477,19 @@ internal sealed class MainWindow : Window
 
         planGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         AddPlanCell(0, 0, Text("Workday", 16, strong: true));
+        var shareInHeader = new bool[columns];
         for (int index = 0; index < columns; index++)
         {
             if (sharedTemplates)
             {
                 var template = templates[index];
+                // A reset can shorten just one session within an otherwise uniform schedule.
+                var shares = days.Where(day => day.Sessions.ContainsKey(template.Id))
+                    .Select(day => Percent(day.Sessions[template.Id].TargetPercent)).Distinct().ToArray();
+                shareInHeader[index] = shares.Length == 1;
+                string range = $"{Time(template.StartMinute)}–{Time(template.EndMinute)}";
                 AddPlanCell(0, index + 1, Stack(2, Text(template.Name, 16, strong: true),
-                    Text($"{Time(template.StartMinute)}–{Time(template.EndMinute)}", 14, secondary: true)));
+                    Text(shareInHeader[index] ? $"{range} · {shares[0]}\u00A0session\u00A0share" : range, 14, secondary: true)));
             }
             else AddPlanCell(0, index + 1, Text($"Session {index + 1}", 16, strong: true));
         }
@@ -504,12 +511,13 @@ internal sealed class MainWindow : Window
                     continue;
                 }
                 bool active = state.Pace?.CurrentSession == session && session.Start <= now && now < session.End;
-                AddPlanCell(row, column + 1, PlanCell(session, !sharedTemplates, active, state.Quota, now), active: active);
+                AddPlanCell(row, column + 1, PlanCell(session, !sharedTemplates, shareInHeader[column], active, state.Quota, now), active: active);
             }
         }
     }
 
-    private FrameworkElement PlanCell(WorkSession session, bool showSessionName, bool active, QuotaSample? quota, DateTimeOffset now)
+    private FrameworkElement PlanCell(WorkSession session, bool showSessionName, bool shareInHeader,
+        bool active, QuotaSample? quota, DateTimeOffset now)
     {
         var target = Oriented(session.CumulativeTargetPercent);
         var kind = preferences.ShowUsed ? "used" : "left";
@@ -536,12 +544,13 @@ internal sealed class MainWindow : Window
             details.Children.Add(targetValue);
             if (active) details.Children.Add(Text("Now", 14, secondary: true));
         }
+        if (!shareInHeader)
+            details.Children.Add(Text($"{Percent(session.TargetPercent)} session share", secondary: true));
+        else
+            AutomationProperties.SetHelpText(details, $"{Percent(session.TargetPercent)} session share");
         if (!showSessionName && Range(session) != $"{Time(session.Template.StartMinute)}–{Time(session.Template.EndMinute)}")
             details.Children.Add(Text(Range(session), 14, secondary: true));
 
-        var share = $"{Percent(session.TargetPercent)} session share";
-        AutomationProperties.SetHelpText(details, share);
-        ToolTipService.SetToolTip(details, share);
         return details;
     }
 
@@ -634,9 +643,8 @@ internal sealed class MainWindow : Window
         {
             Color background = systemColors.GetColorValue(UIColorType.Background);
             Color foreground = systemColors.GetColorValue(UIColorType.Foreground);
-            surface.Color = panel.Color = hero.Color = inset.Color = background;
+            surface.Color = panel.Color = hero.Color = selection.Color = background;
             ink.Color = muted.Color = line.Color = foreground;
-            selection.Color = healthyBadge.Color = cautionBadge.Color = riskBadge.Color = background;
             onPace.Color = caution.Color = risk.Color = foreground;
             return;
         }
@@ -648,13 +656,9 @@ internal sealed class MainWindow : Window
         SetColor(muted, 0x5d645f, 0xbac2bd, dark);
         SetColor(line, 0xdce1dc, 0x3b443e, dark);
         SetColor(selection, 0xe6ebe6, 0x353e37, dark);
-        SetColor(inset, 0xeaf0ea, 0x2d372f, dark);
         SetColor(onPace, 0x287653, 0x8ac99e, dark);
         SetColor(caution, 0x946217, 0xe2ba73, dark);
         SetColor(risk, 0xa93846, 0xefa5a9, dark);
-        SetColor(healthyBadge, 0xdceee1, 0x294734, dark);
-        SetColor(cautionBadge, 0xffedc9, 0x594320, dark);
-        SetColor(riskBadge, 0xfbdce0, 0x642d37, dark);
     }
 
     private static void SetColor(SolidColorBrush brush, int light, int dark, bool darkMode)
@@ -715,7 +719,17 @@ internal sealed class MainWindow : Window
         return group;
     }
 
-    private static Grid Pair(FrameworkElement first, FrameworkElement second, double breakpoint, double firstWeight = 0)
+    private static Grid Header(FrameworkElement title, params UIElement[] controls)
+    {
+        var actions = Horizontal(8, controls);
+        var header = Pair(title, actions, 520);
+        header.SizeChanged += (_, args) => actions.Orientation =
+            args.NewSize.Width < 340 ? Orientation.Vertical : Orientation.Horizontal;
+        return header;
+    }
+
+    private static Grid Pair(FrameworkElement first, FrameworkElement second, double breakpoint,
+        double firstWeight = 0, bool firstAuto = false)
     {
         var grid = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
         var firstColumn = new ColumnDefinition();
@@ -737,8 +751,10 @@ internal sealed class MainWindow : Window
             bool wide = width >= breakpoint;
             grid.ColumnSpacing = wide ? 12 : 0;
             grid.RowSpacing = wide ? 0 : 8;
-            firstColumn.Width = new GridLength(wide && firstWeight > 0 ? firstWeight : 1, GridUnitType.Star);
-            secondColumn.Width = !wide ? new GridLength(0) : firstWeight > 0 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            firstColumn.Width = wide && firstAuto ? GridLength.Auto
+                : new GridLength(wide && firstWeight > 0 ? firstWeight : 1, GridUnitType.Star);
+            secondColumn.Width = !wide ? new GridLength(0)
+                : firstAuto || firstWeight > 0 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
             Grid.SetColumn(second, wide ? 1 : 0);
             Grid.SetRow(second, wide ? 0 : 1);
         }

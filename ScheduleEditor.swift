@@ -176,12 +176,8 @@ struct ScheduleEditor: View {
             }
 
             let scheduleToSave = draft.scheduleToSave
-            if !scheduleToSave.isValid {
-                Text(validationMessage(for: scheduleToSave))
-                    .font(.callout)
-                    .foregroundStyle(Graphite.risk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            ValidationMessage(message: scheduleToSave.isValid ? nil : validationMessage(for: scheduleToSave),
+                              minimumLines: 2)
 
             Divider()
             HStack(spacing: 8) {
@@ -340,11 +336,7 @@ private struct SessionTemplateControls: View {
                 .graphiteField()
                 .focused($nameFocused)
                 .onSubmit(saveTemplate)
-            if nameExists {
-                Text("A template with this name already exists.")
-                    .font(.caption)
-                    .foregroundStyle(Graphite.risk)
-            }
+            ValidationMessage(message: nameExists ? "This template name is already in use." : nil)
             HStack {
                 Spacer()
                 Button("Cancel") { isNaming = false }
@@ -374,16 +366,13 @@ private struct ScheduleDayButtonStyle: ButtonStyle {
     @Environment(\.isFocused) private var isFocused
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
         configuration.label
             .font(.caption.weight(selected ? .semibold : .regular))
-            .foregroundStyle(isWorkday || selected ? Graphite.ink : Graphite.muted)
-            .frame(height: 33)
-            .background(selected || configuration.isPressed ? Graphite.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(isFocused ? Graphite.focus : selected ? Graphite.line : .clear)
-                    .allowsHitTesting(false)
-            }
+            .foregroundStyle(selected ? Graphite.primaryInk : isWorkday ? Graphite.ink : Graphite.muted)
+            .frame(height: Graphite.controlHeight)
+            .background(selected ? Graphite.primary : configuration.isPressed ? Graphite.selection : .clear, in: shape)
+            .graphiteFocusRing(isFocused, shape: shape)
             .contentShape(Rectangle())
     }
 }

@@ -2,15 +2,6 @@ import SwiftUI
 
 enum RecommendationTone {
     case neutral, healthy, caution, critical
-
-    var color: Color {
-        switch self {
-        case .neutral: .secondary
-        case .healthy: .green
-        case .caution: .orange
-        case .critical: .red
-        }
-    }
 }
 
 struct DashboardData {
@@ -32,6 +23,23 @@ struct DashboardData {
 
     var showsRecommendation: Bool {
         budgetWarning != nil || recommendationTone == .critical || recommendationTone == .healthy
+    }
+
+    var adviceLabel: String {
+        if let quota, quota.usedPercent >= 100 { return status }
+        guard let budgetWarning else { return "Pacing advice" }
+        return budgetWarning.isWeekly ? "Weekly advice" : "Session advice"
+    }
+
+    var unavailableMessage: String {
+        if isRefreshing { return "Checking quota…" }
+        return quota == nil ? "Weekly quota unavailable" : "Waiting for reset data"
+    }
+
+    func showsAdvice(for focus: HeroFocus, now: Date) -> Bool {
+        guard showsRecommendation else { return false }
+        let action = focus == .session ? guidance?.action : quota.map { PaceAction.weekly(pace: pace, quota: $0, now: now) }
+        return recommendation != action?.title
     }
 }
 
@@ -152,7 +160,7 @@ struct Dashboard: View {
                     if let quota = data.quota {
                         weeklyContent(quota, width: width, now: now)
                     } else {
-                        Text(data.error == nil && data.shortQuota == nil ? "Checking quota" : "Weekly quota unavailable")
+                        Text(data.unavailableMessage)
                             .font(.system(size: 16))
                             .foregroundStyle(Graphite.muted)
                     }
@@ -160,9 +168,9 @@ struct Dashboard: View {
                 if data.quota == nil, let shortQuota = data.shortQuota {
                     ShortQuotaSummary(quota: shortQuota)
                 }
-                if data.showsRecommendation {
+                if data.showsAdvice(for: heroFocus, now: now) {
                     GraphiteDivider()
-                    HeroRecommendation(data: data)
+                    HeroRecommendation(data: data, focus: heroFocus)
                 }
             }
         }
@@ -197,7 +205,7 @@ struct Dashboard: View {
     }
 
     private var focusPicker: some View {
-        GraphiteSegments("Hero focus", selection: $heroFocus, options: [
+        GraphiteSegments("Quota period", selection: $heroFocus, options: [
             ("Session", .session), ("Weekly", .weekly),
         ])
         .help("Choose which target appears at the top of the dashboard")
@@ -301,10 +309,8 @@ struct Dashboard: View {
     }
 
     private func weeklyContent(_ quota: QuotaSample, width: CGFloat, now: Date) -> some View {
-        WeeklyQuotaContent(quota: quota, pace: data.pace, shortQuota: data.shortQuota,
-                           targetDisplay: targetDisplay, manualResetTarget: manualResetTarget,
-                           usesManualResetTarget: data.usesManualResetTarget,
-                           width: width, now: now)
+        WeeklyQuotaContent(data: data, quota: quota, targetDisplay: targetDisplay,
+                           manualResetTarget: manualResetTarget, width: width, now: now)
     }
 
     private func workPlan(_ pace: Pace, now: Date) -> some View {
@@ -340,18 +346,20 @@ private struct PaceHeroLayout<Readings: View, Details: View>: View {
 
 private struct HeroGuidancePanel<Content: View>: View {
     let action: PaceAction
+    var title: String? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            PaceStatusPill(action: action)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title ?? action.title)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(action.headingColor)
+                .accessibilityAddTraits(.isHeader)
             content
                 .font(.system(size: 16))
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Graphite.inset, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -387,7 +395,7 @@ private struct CurrentSessionContent: View {
             } else if let pace = data.pace {
                 outsideSession(pace.sessions)
             } else {
-                Text("Checking quota")
+                Text(data.unavailableMessage)
                     .font(.system(size: 16))
                     .foregroundStyle(Graphite.muted)
             }
@@ -403,24 +411,16 @@ private struct CurrentSessionContent: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .bottom, spacing: 16) {
-                    if let carryoverCredit {
-                        QuotaReading(label: "Carryover credit", percent: carryoverCredit, size: 54)
-                            .help("\(shownPercent) net used")
-                            .accessibilityHint("\(shownPercent) net used.")
-                    } else {
-                        QuotaReading(label: "Session quota \(targetDisplay.rawValue)", percent: shownPercent, size: 54)
-                    }
-                    Spacer(minLength: 0)
-                    if let targetPercent {
-                        QuotaReading(label: "Target \(targetDisplay.rawValue) by now", percent: targetPercent, size: 36, alignment: .trailing)
-                    }
-                }
-                if carryoverCredit != nil {
-                    Text("Extra quota from earlier sessions, measured against this session’s scheduled quota.")
-                        .font(.system(size: 14))
+                if let carryoverCredit {
+                    QuotaReadings(label: "Carryover credit", amount: carryoverCredit, target: targetPercent, display: targetDisplay)
+                        .help("\(shownPercent) net used")
+                    Text("\(shownPercent) net used · Extra quota from earlier sessions, measured against this session’s scheduled quota.")
+                        .font(.system(size: 14).monospacedDigit())
                         .foregroundStyle(Graphite.muted)
                         .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    QuotaReadings(label: "Session quota \(targetDisplay.rawValue)", amount: shownPercent,
+                                  target: targetPercent, display: targetDisplay)
                 }
                 if let progress, let change = pace.sessionUsageChange {
                     let previous = progress.displayedFraction(forUsed: progress.used - change / 100)
@@ -491,6 +491,10 @@ private struct CurrentSessionContent: View {
             if action != .pause, guidance?.weeklyRisk == true {
                 Text("Weekly quota may run out before reset.")
             }
+            if data.recommendation == action.title {
+                Text(data.recommendationDetail)
+                    .foregroundStyle(Graphite.muted)
+            }
         }
     }
 
@@ -532,6 +536,7 @@ private struct QuotaUsageBar: View {
                     RoundedRectangle(cornerRadius: 1.5)
                         .fill(Graphite.ink)
                         .frame(width: 3, height: thickness + 8)
+                        .background(Graphite.hero, in: Capsule().inset(by: -1))
                         .offset(x: max(0, min(width - 3, marker - 1.5)))
                 }
             }
@@ -616,19 +621,21 @@ private struct WorkdayTileStyle: ButtonStyle {
             .frame(minHeight: 40)
             .background(selected || configuration.isPressed ? Graphite.selection : Graphite.hero, in: shape)
             .overlay {
-                shape.strokeBorder(isFocused ? Graphite.focus : Graphite.line, lineWidth: isFocused ? 2 : 1)
+                shape.strokeBorder(Graphite.line)
                     .allowsHitTesting(false)
             }
+            .graphiteFocusRing(isFocused, shape: shape)
             .contentShape(.rect)
     }
 }
 
 private struct HeroRecommendation: View {
     let data: DashboardData
+    let focus: HeroFocus
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(data.quota?.usedPercent ?? 0 >= 100 ? data.status : "Pacing advice")
+            Text(data.adviceLabel)
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(Graphite.muted)
                 .fixedSize()
@@ -636,7 +643,7 @@ private struct HeroRecommendation: View {
                 Text(data.recommendation)
                     .font(.system(size: 18, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
-                if data.recommendationTone == .caution || data.budgetWarning?.isWeekly == true {
+                if (data.quota?.usedPercent ?? 0) < 100 && (focus != .session || data.guidance?.action != .pause) {
                     Text(data.recommendationDetail)
                         .font(.system(size: 16))
                         .foregroundStyle(Graphite.muted)
@@ -645,7 +652,6 @@ private struct HeroRecommendation: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .help(data.recommendationDetail)
     }
 }
 
@@ -654,18 +660,17 @@ private struct DashboardFooter: View {
     let source: String
 
     var body: some View {
-        Panel {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 24) {
-                    fields
-                }
-                .fixedSize(horizontal: true, vertical: false)
-
-                VStack(alignment: .leading, spacing: 12) {
-                    fields
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 24) {
+                fields
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 12) {
+                fields
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder private var fields: some View {
@@ -688,6 +693,33 @@ private struct DashboardFooter: View {
     }
 }
 
+private struct QuotaReadings: View {
+    let label: String
+    let amount: String
+    let target: String?
+    let display: WeeklyTargetDisplay
+
+    var body: some View {
+        let actual = QuotaReading(label: label, percent: amount, size: 54)
+        if let target {
+            let targetLabel = "Target \(display.rawValue) by now"
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    actual
+                    Spacer(minLength: 0)
+                    QuotaReading(label: targetLabel, percent: target, size: 36, alignment: .trailing)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    actual
+                    QuotaReading(label: targetLabel, percent: target, size: 36)
+                }
+            }
+        } else {
+            actual
+        }
+    }
+}
+
 private struct QuotaReading: View {
     let label: String
     let percent: String
@@ -705,23 +737,23 @@ private struct QuotaReading: View {
                 .font(.system(size: size, weight: .bold).monospacedDigit())
                 .tracking(-size * 0.035)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.6)
         }
         .accessibilityElement(children: .combine)
     }
 }
 
 private struct WeeklyQuotaContent: View {
+    let data: DashboardData
     let quota: QuotaSample
-    let pace: Pace?
-    let shortQuota: QuotaSample?
     let targetDisplay: WeeklyTargetDisplay
     let manualResetTarget: Date?
-    let usesManualResetTarget: Bool
     let width: CGFloat
     let now: Date
     @ViewState private var detailsExpanded = false
 
+    private var pace: Pace? { data.pace }
+    private var usesManualResetTarget: Bool { data.usesManualResetTarget }
     private var action: PaceAction { .weekly(pace: pace, quota: quota, now: now) }
 
     var body: some View {
@@ -743,10 +775,12 @@ private struct WeeklyQuotaContent: View {
     }
 
     private var guidance: some View {
-        HeroGuidancePanel(action: action) {
+        let sessionWarning = data.budgetWarning?.isWeekly == false
+        return HeroGuidancePanel(action: action, title: sessionWarning && action == .keepPace ? "On pace this week" : nil) {
             switch action {
             case .keepPace, .roomToSpeedUp:
-                Text("Your recent pace fits your remaining weekly quota.")
+                Text(data.recommendation == action.title ? data.recommendationDetail
+                     : "Your recent pace fits your remaining weekly quota.")
             case .slowDown:
                 if let exhaustionDate = pace?.exhaustionDate {
                     Text("At this pace, you could reach your weekly limit \(DashboardFormat.dateTime(exhaustionDate)).")
@@ -756,7 +790,8 @@ private struct WeeklyQuotaContent: View {
             case .pause:
                 Text("You’ve reached your weekly quota limit.")
             case .checkUsage:
-                Text("Refresh to see your current weekly pace.")
+                Text(quota.resetsAt <= now ? "The quota window ended. Refresh for a new reading."
+                     : "Refresh to see your current weekly pace.")
             case .awaitingReadings:
                 Text("Waiting for more usage readings during work hours.")
             case .offHours:
@@ -775,25 +810,21 @@ private struct WeeklyQuotaContent: View {
         let status = "\(actualText) \(targetDisplay.rawValue)"
         let other = targetDisplay.complement
 
-        return VStack(alignment: .leading, spacing: 13) {
-            HStack(alignment: .bottom, spacing: 10) {
-                QuotaReading(label: "Weekly quota \(targetDisplay.rawValue)", percent: actualText, size: 54)
-                Spacer(minLength: 0)
-                if let targetText {
-                    QuotaReading(label: "Target \(targetDisplay.rawValue) by now", percent: targetText,
-                                 size: 36, alignment: .trailing)
-                }
-            }
+        let label = action == .checkUsage ? "Last reading · \(targetDisplay.rawValue)" : "Weekly quota \(targetDisplay.rawValue)"
+        return VStack(alignment: .leading, spacing: 12) {
+            QuotaReadings(label: label, amount: actualText, target: targetText, display: targetDisplay)
 
             QuotaUsageBar(progress: progress, thickness: 10, weeklyAction: action)
                 .accessibilityRepresentation {
                     ProgressView(value: min(100, max(0, actual)), total: 100)
-                        .accessibilityLabel("Weekly allowance \(targetDisplay.rawValue)")
+                        .accessibilityLabel(label)
                         .accessibilityValue(targetText.map { "\(status), \($0) target by now" } ?? status)
                 }
 
-            HeroQuotaNote(amount: "\(DashboardFormat.percent(other.percent(forUsed: quota.usedPercent))) of weekly quota",
-                          detail: other == .used ? "used so far" : "remaining")
+            if action != .checkUsage {
+                HeroQuotaNote(amount: "\(DashboardFormat.percent(other.percent(forUsed: quota.usedPercent))) of weekly quota",
+                              detail: other == .used ? "used so far" : "remaining")
+            }
         }
     }
 
@@ -817,7 +848,7 @@ private struct WeeklyQuotaContent: View {
                 now: now
             )
 
-            if let shortQuota {
+            if let shortQuota = data.shortQuota {
                 GraphiteDivider()
                 ShortQuotaSummary(quota: shortQuota)
             }
@@ -939,12 +970,7 @@ private struct ResetTargetEditor: View {
                 .environment(\.calendar, DashboardFormat.calendar)
                 .environment(\.timeZone, DashboardFormat.timeZone)
 
-            if let validation {
-                Text(validation)
-                    .font(.callout)
-                    .foregroundStyle(Graphite.risk)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            ValidationMessage(message: validation)
 
             HStack(spacing: 8) {
                 if draft.hasTarget {
@@ -1035,6 +1061,7 @@ private struct WorkPlanPanel: View {
     @Binding var targetDisplay: WeeklyTargetDisplay
     private let workdayColumnWidth: CGFloat = 112
     private let sessionColumnWidth: CGFloat = 165
+    private let columnSpacing: CGFloat = 16
 
     private var days: [PlanDay] {
         let calendar = DashboardFormat.calendar
@@ -1071,10 +1098,11 @@ private struct WorkPlanPanel: View {
                         days.allSatisfy { $0.templates == first } ? first : nil
                     }
                     let table = sessionTable(days, columnCount: count, sharedTemplates: sharedTemplates)
+                    let minimumWidth = workdayColumnWidth + CGFloat(count) * (sessionColumnWidth + columnSpacing)
                     ViewThatFits(in: .horizontal) {
-                        table
+                        table.frame(idealWidth: minimumWidth, maxWidth: .infinity)
                         ScrollView(.horizontal) {
-                            table.fixedSize(horizontal: true, vertical: false)
+                            table.frame(width: minimumWidth)
                         }
                     }
                 }
@@ -1083,7 +1111,11 @@ private struct WorkPlanPanel: View {
     }
 
     private func sessionTable(_ days: [PlanDay], columnCount: Int, sharedTemplates: [SessionTemplate]?) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+        // A reset can shorten just one session, even when the same hours are scheduled every day.
+        let shares = sharedTemplates?.map { template in
+            DashboardFormat.commonShare(days.compactMap { $0.sessions[template.id] })
+        }
+        return Grid(alignment: .leading, horizontalSpacing: columnSpacing, verticalSpacing: 6) {
             GridRow(alignment: .top) {
                 columnHeader("Workday", minimumWidth: workdayColumnWidth, inset: 0)
                     .frame(width: workdayColumnWidth, alignment: .leading)
@@ -1091,8 +1123,7 @@ private struct WorkPlanPanel: View {
                     if let template = sharedTemplates?[index] {
                         let name = template.name.trimmingCharacters(in: .whitespacesAndNewlines)
                         let time = scheduledRange(template)
-                        columnHeader(name, time: time, minimumWidth: sessionColumnWidth)
-                            .help("\(name) · \(time)")
+                        columnHeader(name, time: time, share: shares?[index], minimumWidth: sessionColumnWidth)
                     } else {
                         columnHeader("Session \(index + 1)", minimumWidth: sessionColumnWidth)
                     }
@@ -1106,7 +1137,8 @@ private struct WorkPlanPanel: View {
                         .padding(.vertical, 10)
                         .frame(width: workdayColumnWidth, alignment: .leading)
                     ForEach(0..<columnCount, id: \.self) { index in
-                        allocation(for: day, at: index, namesInHeader: sharedTemplates != nil)
+                        allocation(for: day, at: index, namesInHeader: sharedTemplates != nil,
+                                   shareInHeader: shares?[index] != nil)
                             .frame(minWidth: sessionColumnWidth, maxWidth: .infinity, alignment: .leading)
                     }
                 }
@@ -1132,15 +1164,24 @@ private struct WorkPlanPanel: View {
         .accessibilityLabel(DashboardFormat.day(date))
     }
 
-    private func columnHeader(_ title: String, time: String? = nil, minimumWidth: CGFloat, inset: CGFloat = 10) -> some View {
+    private func columnHeader(_ title: String, time: String? = nil, share: String? = nil,
+                              minimumWidth: CGFloat, inset: CGFloat = 10) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.system(size: 16, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
             if let time {
-                Text(time)
-                    .font(.system(size: 14).monospacedDigit())
-                    .foregroundStyle(Graphite.muted)
+                ViewThatFits(in: .horizontal) {
+                    if let share {
+                        Text("\(time) · \(share) session share").fixedSize()
+                        Text("\(time)\n\(share) session share")
+                    } else {
+                        Text(time)
+                    }
+                }
+                .font(.system(size: 14).monospacedDigit())
+                .foregroundStyle(Graphite.muted)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.leading, inset)
@@ -1154,14 +1195,14 @@ private struct WorkPlanPanel: View {
     }
 
     @ViewBuilder
-    private func allocation(for day: PlanDay, at index: Int, namesInHeader: Bool) -> some View {
+    private func allocation(for day: PlanDay, at index: Int, namesInHeader: Bool, shareInHeader: Bool) -> some View {
         if !day.templates.indices.contains(index) {
             Text("—")
                 .padding(.vertical, 10)
                 .foregroundStyle(Graphite.muted)
                 .accessibilityLabel("No session scheduled")
         } else if let session = day.sessions[day.templates[index].id] {
-            sessionAllocation(session, namesInHeader: namesInHeader)
+            sessionAllocation(session, namesInHeader: namesInHeader, shareInHeader: shareInHeader)
         } else {
             Text("—")
                 .padding(.vertical, 10)
@@ -1170,7 +1211,7 @@ private struct WorkPlanPanel: View {
         }
     }
 
-    private func sessionAllocation(_ session: WorkSession, namesInHeader: Bool) -> some View {
+    private func sessionAllocation(_ session: WorkSession, namesInHeader: Bool, shareInHeader: Bool) -> some View {
         let isCurrent = session.id == pace.currentSession?.id
         let comparison = isCurrent ? shiftEndComparison(for: session, quota: quota, now: now) : nil
         let target = DashboardFormat.percent(targetDisplay.percent(for: session))
@@ -1190,6 +1231,11 @@ private struct WorkPlanPanel: View {
                         .foregroundStyle(Graphite.muted)
                 }
             }
+            if !shareInHeader {
+                Text("\(DashboardFormat.percent(session.targetPercent)) session share")
+                    .font(.system(size: 14).monospacedDigit())
+                    .foregroundStyle(Graphite.muted)
+            }
             let range = DashboardFormat.timeRange(session)
             if !namesInHeader || range != scheduledRange(session.template) {
                 Text(range)
@@ -1201,7 +1247,6 @@ private struct WorkPlanPanel: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isCurrent ? Graphite.selection : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .help("\(DashboardFormat.percent(session.targetPercent)) session share")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(allocationLabel(session, comparison: comparison))
     }
@@ -1384,6 +1429,11 @@ enum DashboardFormat {
 
     static func carryoverCredit(_ progress: QuotaProgress?) -> String? {
         progress.flatMap(\.carryoverCredit).map { percent(100 * $0) }
+    }
+
+    static func commonShare(_ sessions: [WorkSession]) -> String? {
+        let shares = Set(sessions.map { percent($0.targetPercent) })
+        return shares.count == 1 ? shares.first : nil
     }
 
     static func weeklyTarget(for pace: Pace?) -> Double? {
