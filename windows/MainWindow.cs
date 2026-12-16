@@ -307,10 +307,10 @@ internal sealed class MainWindow : Window
         Set(heroTitle, "Weekly quota");
         var pace = state.Pace;
         var existing = preferences.ResetTarget;
-        var activeDeadline = existing?.ActiveDeadline(renderedNow, quota.ResetsAt);
+        var displayedReset = QuotaDisplay.WeeklyReset(existing, quota.ResetsAt, renderedNow);
         bool expired = quota.ResetsAt <= renderedNow;
         Set(heroSubtitle, expired ? $"Window ended {Stamp(quota.ResetsAt)}"
-            : activeDeadline is { } deadline ? $"Reset target {Stamp(deadline)}"
+            : existing is not null ? $"{displayedReset.Label} · {Stamp(displayedReset.Date)}"
             : $"Resets {Day(WorkClock.Day(quota.ResetsAt))} at {Time(quota.ResetsAt)}");
         double? target = pace is { Sessions.Count: > 0 } ? pace.TargetPercent : null;
         string kind = preferences.ShowUsed ? "used" : "left";
@@ -343,12 +343,11 @@ internal sealed class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
         reset.Click += async (_, _) => await RunDialogAsync(EditResetTargetAsync);
-        detail.Children.Add(Pair(Metric("Scheduled reset", Stamp(quota.ResetsAt)), reset, 310));
-        if (existing is not null)
+        detail.Children.Add(Pair(Metric(displayedReset.Label, Stamp(displayedReset.Date)), reset, 310));
+        if (displayedReset.Note is { } note)
         {
-            var note = existing.TargetAt <= renderedNow ? " · Target passed" : activeDeadline.HasValue
-                ? " · Pacing uses this target" : " · Saved for a quota window that ends after this target";
-            detail.Children.Add(Text($"Manual reset target · {Stamp(existing.TargetAt)}{note}", 16, secondary: true));
+            detail.Children.Add(Text(note, 16));
+            detail.Children.Add(Text($"Scheduled reset · {Stamp(quota.ResetsAt)}", 16, secondary: true));
         }
 
         var forecast = new Expander

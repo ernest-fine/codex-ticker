@@ -337,8 +337,9 @@ internal static class Planner
 
         if (quota.UsedPercent >= 100)
         {
-            var reset = WorkClock.Local(quota.ResetsAt).ToString("ddd, d MMM HH:mm", CultureInfo.CurrentCulture);
-            return ("Weekly limit reached", $"Weekly quota resets {reset}",
+            var reset = WorkClock.Local(deadline ?? quota.ResetsAt).ToString("ddd, d MMM HH:mm", CultureInfo.CurrentCulture);
+            var recommendation = deadline.HasValue ? $"Manual reset target · {reset}" : $"Weekly quota resets {reset}";
+            return ("Weekly limit reached", recommendation,
                 "The latest account reading shows the weekly allowance at 100%.", null, true);
         }
 

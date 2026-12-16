@@ -60,6 +60,7 @@ struct ManualResetRefreshTests {
                   !store.data.usesManualResetTarget else {
                 throw Failure("A saved target equal to the account reset should stay visible and inactive.")
             }
+            try checkResetHeading(store, label: "Manual reset target", date: target)
             guard UserDefaults.standard.data(forKey: "manualResetTarget") != nil else {
                 throw Failure("An earlier account reset erased the saved target.")
             }
@@ -70,7 +71,9 @@ struct ManualResetRefreshTests {
                   store.data.usesManualResetTarget else {
                 throw Failure("Relaunch did not restore the saved target when it became usable again.")
             }
+            try checkResetHeading(store, label: "Manual reset target", date: target)
             guard store.changeResetTarget(nil) else { throw Failure("Could not clear the target.") }
+            try checkResetHeading(store, label: "Scheduled reset", date: next)
             try await refresh(store, fixture: fixture, observed: now.addingTimeInterval(5), reset: next)
             guard store.manualResetTargetDate == nil, store.data.pace?.planEndsAt == next,
                   !store.data.usesManualResetTarget,
