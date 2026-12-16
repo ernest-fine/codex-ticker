@@ -93,7 +93,11 @@ internal static class RecommendationChecks
         Equal("Refresh to check your pace", stale.Recommendation);
         var spent = Calculate(used: 100, deadlineHour: 13);
         Equal(true, spent.ShowsRecommendation);
-        Equal(true, spent.Recommendation.StartsWith("Weekly quota resets ", StringComparison.Ordinal));
+        var target = WorkClock.Local(WorkClock.At(Monday, 13 * 60));
+        Equal($"Manual reset target · {target:ddd, d MMM HH:mm}", spent.Recommendation);
+        var scheduled = $"Weekly quota resets {WorkClock.Local(Reset):ddd, d MMM HH:mm}";
+        Equal(scheduled, Calculate(used: 100).Recommendation);
+        Equal(scheduled, Calculate(used: 100, deadlineHour: 10).Recommendation);
         Equal(false, Calculate(used: 25, deadlineHour: 13, workdays: []).ShowsRecommendation);
     }
 

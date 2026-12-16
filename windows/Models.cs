@@ -154,6 +154,17 @@ internal sealed record DashboardData(
 
 internal static class QuotaDisplay
 {
+    public static (string Label, DateTimeOffset Date, string? Note) WeeklyReset(
+        ManualResetTarget? target, DateTimeOffset scheduledReset, DateTimeOffset now)
+    {
+        if (target is null) return ("Scheduled reset", scheduledReset, null);
+
+        var note = target.TargetAt <= now ? "Target passed. Pacing uses the scheduled account reset."
+            : target.ActiveDeadline(now, scheduledReset).HasValue ? "Pacing uses this target."
+            : "Target saved. Pacing uses the scheduled account reset.";
+        return ("Manual reset target", target.TargetAt, note);
+    }
+
     public static (double Fraction, string Percent)? SessionUsage(Pace pace)
     {
         if (pace.SessionBudget is not double budget || !double.IsFinite(budget) || budget <= 0

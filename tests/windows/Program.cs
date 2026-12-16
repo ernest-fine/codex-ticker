@@ -32,6 +32,7 @@ internal static class ScheduleChecks
             ("The normal planner provides the Session change", SessionDeltaChecks.PlannerExposesTheChange),
             ("Fast support requires explicit model capabilities", RecommendationChecks.ReadsExplicitModelCapabilities),
             ("Refresh and restart preserve a future manual reset target", RetainsManualResetTargetAcrossRefresh),
+            ("The weekly display prioritizes saved targets independently of pacing", DisplaysSavedResetTarget),
             ("Passed reset targets retire with their quota window", RetiresPassedManualResetTarget),
             ("Over-pace advice calls for fewer turns", RecommendationChecks.SlowsDownWithPacingAdvice),
             ("Projected weekly exhaustion reserves quota for urgent work", RecommendationChecks.ReservesQuotaForUrgentWork),
@@ -78,6 +79,27 @@ internal static class ScheduleChecks
             var pace = Planner.Calculate(telemetry, [], preferences, now).Pace;
             Equal(target.TargetAt < reset ? target.TargetAt : reset, pace?.PlanEndsAt, "planning deadline");
         }
+    }
+
+    private static void DisplaysSavedResetTarget()
+    {
+        var now = Reset.AddDays(-2);
+        var target = new ManualResetTarget(now.AddHours(12), Reset);
+        var scheduled = QuotaDisplay.WeeklyReset(null, Reset, now);
+        Equal("Scheduled reset", scheduled.Label, "default label");
+        Equal(Reset, scheduled.Date, "default date");
+        Assert(scheduled.Note is null, "no target status without a target");
+
+        foreach (var reset in new[] { Reset, target.TargetAt, now.AddHours(1) })
+        {
+            var display = QuotaDisplay.WeeklyReset(target, reset, now);
+            Equal("Manual reset target", display.Label, "saved target label");
+            Equal(target.TargetAt, display.Date, "saved target date");
+            Equal(target.TargetAt < reset ? "Pacing uses this target." : "Target saved. Pacing uses the scheduled account reset.",
+                display.Note, "target status");
+        }
+        Equal("Target passed. Pacing uses the scheduled account reset.",
+            QuotaDisplay.WeeklyReset(target, Reset, target.TargetAt).Note, "passed target status");
     }
 
     private static void RetiresPassedManualResetTarget()

@@ -49,7 +49,8 @@ func dashboardData(
             )
             : nil
     }
-    let hasManualDeadline = quota.flatMap { resetTarget?.activeDeadline(for: $0, now: now) } != nil
+    let manualDeadline = quota.flatMap { resetTarget?.activeDeadline(for: $0, now: now) }
+    let hasManualDeadline = manualDeadline != nil
     let quotaAge = quota.map { now.timeIntervalSince($0.observedAt) }
     let isStale = quotaAge.map { !(0...45 * 60).contains($0) } ?? false
     let guidance = pace.flatMap { sessionGuidance(for: $0, quota: quota, now: now) }
@@ -79,7 +80,8 @@ func dashboardData(
     } else if let quota, quota.usedPercent >= 100 {
         (status, recommendation, detail, tone) = (
             "Weekly limit reached",
-            "Weekly quota resets \(DashboardFormat.dateTime(quota.resetsAt))",
+            manualDeadline.map { "Manual reset target · \(DashboardFormat.dateTime($0))" }
+                ?? "Weekly quota resets \(DashboardFormat.dateTime(quota.resetsAt))",
             "The latest account reading shows the weekly allowance at 100%.",
             .critical
         )

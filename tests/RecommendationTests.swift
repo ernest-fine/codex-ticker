@@ -92,9 +92,13 @@ struct RecommendationTests {
     static func skipsUnavailableOrExhaustedQuota() {
         let stale = dashboard(used: 25, deadlineHour: 13, observedAt: now.addingTimeInterval(-46 * 60))
         precondition(!stale.showsRecommendation)
-        let spent = dashboard(used: 100, deadlineHour: 13)
+        let spent = dashboard(used: 100)
         precondition(spent.showsRecommendation)
         precondition(spent.recommendation.hasPrefix("Weekly quota resets "))
+        let manual = dashboard(used: 100, deadlineHour: 13)
+        precondition(manual.recommendation == "Manual reset target · \(DashboardFormat.dateTime(time(13)))")
+        let passed = dashboard(used: 100, deadlineHour: 9)
+        precondition(passed.recommendation == spent.recommendation)
         precondition(!dashboard(used: 25, deadlineHour: 13, workdays: []).showsRecommendation)
     }
 

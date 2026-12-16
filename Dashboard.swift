@@ -895,12 +895,12 @@ private struct ResetTargetDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Metric(label: "Scheduled reset", value: DashboardFormat.dateTime(accountReset))
+            if let reset = DashboardFormat.resetHeading(manualTarget: manualTarget, scheduledReset: accountReset) {
+                Metric(label: reset.label, value: reset.value)
+            }
 
             if let manualTarget {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Manual reset target · \(DashboardFormat.dateTime(manualTarget))")
-                        .fontWeight(.medium)
                     if manualTarget <= now {
                         Text("Target passed. Pacing uses the scheduled account reset.")
                     } else if usesManualTarget {
@@ -908,6 +908,8 @@ private struct ResetTargetDetails: View {
                     } else if manualTarget >= accountReset {
                         Text("Target saved. Pacing uses the scheduled account reset.")
                     }
+                    Text("Scheduled reset · \(DashboardFormat.dateTime(accountReset))")
+                        .foregroundStyle(Graphite.muted)
                 }
                 .font(.system(size: 16))
                 .fixedSize(horizontal: false, vertical: true)
