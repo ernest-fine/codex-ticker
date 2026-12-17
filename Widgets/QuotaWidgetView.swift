@@ -44,7 +44,7 @@ struct QuotaWidgetView: View {
                 .privacySensitive()
                 if medium {
                     Divider()
-                    countdown(snapshot).privacySensitive()
+                    resetDate(snapshot).privacySensitive()
                 } else {
                     timestamp(snapshot)
                 }
@@ -84,7 +84,14 @@ struct QuotaWidgetView: View {
             .frame(height: 6)
             .accessibilityHidden(true)
             if current, let planned = reading.displayedTarget {
-                Text("Planned by now \(percent(planned * 100))")
+                HStack(spacing: 6) {
+                    Text("Planned by now")
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(percent(planned * 100))
+                        .font(.system(size: 23, weight: .bold, design: .rounded))
+                        .layoutPriority(1)
+                }
             } else {
                 Text(current ? "No work scheduled" : "Last reading")
             }
@@ -161,20 +168,14 @@ struct QuotaWidgetView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func countdown(_ snapshot: WidgetSnapshot) -> some View {
+    private func resetDate(_ snapshot: WidgetSnapshot) -> some View {
         HStack(spacing: 4) {
             Image(systemName: snapshot.manualTarget == nil ? "clock" : "target").accessibilityHidden(true)
             Text(snapshot.manualTarget == nil ? "Scheduled reset" :
                  snapshot.deadline >= snapshot.scheduledReset ? "Saved target" : "Manual target")
             Text(snapshot.deadline, format: .dateTime.weekday(.abbreviated).hour().minute())
                 .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            if snapshot.deadline > date {
-                Text(timerInterval: date...snapshot.deadline, countsDown: true)
-                    .multilineTextAlignment(.trailing)
-                    .fontWeight(.semibold)
-                    .frame(width: 78)
-            } else {
+            if snapshot.deadline <= date {
                 Text("Passed")
             }
         }

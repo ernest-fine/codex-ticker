@@ -33,9 +33,9 @@ Schedules and reset times use your computer’s local time zone. The app follows
 
 In the build from this branch, choose **Window → Small quota window** or **Window → Medium quota window**. Both are also available from the Ticker menu bar item. You can move each window independently and close the dashboard while keeping Ticker running.
 
-Both sizes follow **Session** or **Weekly** and **Used** or **Left** on the dashboard. The percentage, bar and planned marker follow the same choices as the menu bar. In Session view, unused quota from earlier sessions appears as carryover credit in **Used** and adds to the balance in **Left**. Outside a session, switch to **Weekly** to see your weekly quota.
+Both sizes follow **Session** or **Weekly** and **Used** or **Left** on the dashboard. The actual and planned percentages, bar and planned marker follow the same choices as the menu bar. In Session view, unused quota from earlier sessions appears as carryover credit in **Used** and adds to the balance in **Left**. Outside a session, switch to **Weekly** to see your weekly quota.
 
-The medium view also shows the other quota period, projected weekly usage and a countdown to your manual target or scheduled reset.
+The medium view also shows the other quota period, projected weekly usage and the date and time of your manual target or scheduled reset.
 
 The app also includes a WidgetKit extension for both sizes. macOS can omit locally signed builds from the widget gallery. If you have a build that appears in the gallery, Control-click the desktop, choose **Edit Widgets**, and search for **Codex Ticker**. You can also add the widget to Notification Center.
 
