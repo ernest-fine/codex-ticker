@@ -8,9 +8,9 @@ Sign in to Codex on the computer where you’ll run the tracker.
 
 | Platform | Download | How to run |
 | --- | --- | --- |
-| macOS 14 or later on Apple silicon | [macOS 1.23.18](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.18/Codex-Ticker-macOS-arm64.zip) | Extract the ZIP and open **Codex Ticker.app**. The menu bar follows the quota view you select. |
-| Windows 11 on Intel or AMD | [Windows x64 1.23.18](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.18/Codex-Ticker-Windows-x64.zip) | Extract the ZIP and run `CodexTicker.exe` from the extracted folder. |
-| Windows 11 on Arm | [Windows Arm64 1.23.18](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.18/Codex-Ticker-Windows-arm64.zip) | Extract the ZIP and run `CodexTicker.exe` from the extracted folder. |
+| macOS 14 or later on Apple silicon | [macOS 1.23.19](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.19/Codex-Ticker-macOS-arm64.zip) | Extract the ZIP and open **Codex Ticker.app**. The menu bar follows the quota view you select. |
+| Windows 11 on Intel or AMD | [Windows x64 1.23.19](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.19/Codex-Ticker-Windows-x64.zip) | Extract the ZIP and run `CodexTicker.exe` from the extracted folder. |
+| Windows 11 on Arm | [Windows Arm64 1.23.19](https://github.com/ernest-fine/codex-ticker/releases/download/v1.23.19/Codex-Ticker-Windows-arm64.zip) | Extract the ZIP and run `CodexTicker.exe` from the extracted folder. |
 
 The Windows ZIP includes the files the app needs. Keep them with `CodexTicker.exe`. macOS may ask you to approve the app in Privacy & Security the first time you open it. [Apple’s first-launch guidance](https://support.apple.com/en-us/102445)
 
@@ -31,7 +31,7 @@ Schedules and reset times use your computer’s local time zone. The app follows
 
 ## Mac quota windows and widgets
 
-In the build from this branch, choose **Window → Small quota window** or **Window → Medium quota window**. Both are also available from the Ticker menu bar item. You can move each window independently and close the dashboard while keeping Ticker running.
+Choose **Window → Small quota window** or **Window → Medium quota window**. Both are also available from the Ticker menu bar item. You can move each window independently and close the dashboard while keeping Ticker running.
 
 Both sizes follow **Session** or **Weekly** and **Used** or **Left** on the dashboard. The actual and planned percentages, bar and planned marker follow the same choices as the menu bar. In Session view, unused quota from earlier sessions appears as carryover credit in **Used** and adds to the balance in **Left**. Outside a session, switch to **Weekly** to see your weekly quota.
 
