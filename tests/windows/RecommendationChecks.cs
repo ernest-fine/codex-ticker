@@ -42,19 +42,56 @@ internal static class RecommendationChecks
         var result = Calculate(used: 34, deadlineHour: 14, previousUsed: 25);
         Equal<SessionAction?>(SessionAction.SlowDown, result.Guidance?.Action);
         Equal<bool?>(false, result.Guidance?.WeeklyRisk);
+        Equal<BudgetWarning?>(null, result.WeeklyWarning);
         Equal("Run fewer turns", result.Recommendation);
         Equal(true, result.ShowsRecommendation);
         Equal(result.Recommendation, result.Warning?.Recommendation);
-        Equal(true, result.RecommendationDetail.Contains($"Target by now is {QuotaDisplay.Percent(50)}."));
+        Equal(true, result.RecommendationDetail.Contains($"Planned usage by now is {QuotaDisplay.Percent(50)}."));
     }
 
-    public static void ReservesQuotaForUrgentWork()
+    public static void KeepsWeeklyRiskSeparate()
+    {
+        // 28.4 points/hour for 3.5 scheduled hours would use 99.4 points, with 85.8 still available.
+        var result = Calculate(used: 14.2, deadlineHour: 14, previousUsed: 0);
+        var session = result.Guidance!;
+        Equal(SessionAction.KeepPace, session.Action);
+        Equal("On track this session", Planner.ActionLabel(session.Action, session.WeeklyRisk));
+        Equal("At this pace, your budget should last through this session.", session.BudgetOutlook);
+        Equal<BudgetWarning?>(null, result.SessionWarning);
+        Equal<BudgetWarning?>(null, result.AdviceWarning(showWeekly: true));
+        Equal(result.WeeklyWarning, result.AdviceWarning(showWeekly: false));
+        Equal("Reduce your weekly usage rate by about 14%.", result.WeeklyWarning?.Recommendation);
+        var end = WorkClock.Local(WorkClock.At(Monday, 13 * 60 + 31));
+        Equal($"At this pace, your weekly quota may run out {end:dddd} at {end:HH:mm}.", result.RecommendationDetail);
+        var atLimit = Calculate(used: 12.5, deadlineHour: 14, previousUsed: 0);
+        Equal("Reduce your weekly usage rate by about 1%.", atLimit.WeeklyWarning?.Recommendation);
+    }
+
+    public static void ForecastsAcrossWorkdays()
+    {
+        var result = Calculate(used: 6, previousUsed: 0, workdays: [DayOfWeek.Monday, DayOfWeek.Friday]);
+        var end = WorkClock.Local(WorkClock.At(Monday.AddDays(4), 13 * 60 + 20));
+        Equal($"At this pace, your weekly quota may run out {end:dddd} at {end:HH:mm}.", result.RecommendationDetail);
+        Equal("Reduce your weekly usage rate by about 8%.", result.Recommendation);
+    }
+
+    public static void KeepsBothWarnings()
     {
         var result = Calculate(used: 34, deadlineHour: 14, previousUsed: 20);
         Equal<SessionAction?>(SessionAction.SlowDown, result.Guidance?.Action);
         Equal<bool?>(true, result.Guidance?.WeeklyRisk);
-        Equal("Use Codex for urgent work only", result.Recommendation);
-        Equal<bool?>(true, result.Warning?.Key.StartsWith("weekly.", StringComparison.Ordinal));
+        Equal("Slow down this session", Planner.ActionLabel(result.Guidance!.Action, result.Guidance.WeeklyRisk));
+        Equal("Run fewer turns", result.SessionWarning?.Recommendation);
+        Equal("Reduce your weekly usage rate by about 33%.", result.WeeklyWarning?.Recommendation);
+        Equal(false, result.RecommendationDetail.Contains("session", StringComparison.OrdinalIgnoreCase));
+
+        var paused = Calculate(used: 51.7, deadlineHour: 13, previousUsed: 25);
+        Equal<SessionAction?>(SessionAction.Pause, paused.Guidance?.Action);
+        Equal("Pause non-urgent turns until your next session", paused.SessionWarning?.Recommendation);
+        Equal(paused.SessionWarning?.Recommendation, paused.Recommendation);
+        Equal(paused.SessionWarning, paused.AdviceWarning(showWeekly: true));
+        Equal(paused.WeeklyWarning, paused.AdviceWarning(showWeekly: false));
+        Equal(true, paused.WeeklyWarning is not null);
     }
 
     public static void PacingAdviceIsIndependentOfTheModel()
@@ -66,12 +103,12 @@ internal static class RecommendationChecks
         Equal(true, routine.RecentActivity.Contains("Sol · Low"));
 
         var luna = new Activity(Now, Luna.Id, "low", 1, 3_000);
-        Equal("Use Codex for urgent work only", Calculate(used: 34, deadlineHour: 14, previousUsed: 20, activity: luna).Recommendation);
+        Equal("Reduce your weekly usage rate by about 33%.", Calculate(used: 34, deadlineHour: 14, previousUsed: 20, activity: luna).Recommendation);
     }
 
     public static void PausesWhenTheSessionBudgetIsUsed()
     {
-        var manual = Calculate(used: 51.7, deadlineHour: 13, previousUsed: 25);
+        var manual = Calculate(used: 51.7, deadlineHour: 13, previousUsed: 49);
         Equal<SessionAction?>(SessionAction.Pause, manual.Guidance?.Action);
         Equal("Pause non-urgent turns until your next session", manual.Recommendation);
         Equal(true, manual.ShowsRecommendation);
@@ -120,12 +157,22 @@ internal static class RecommendationChecks
 
     public static void ComparesSessionTargetOnTheWeeklyMeter()
     {
-        Equal($"Weekly used {QuotaDisplay.Percent(4)} now · {QuotaDisplay.Percent(27.1)} session target",
-            QuotaDisplay.SessionComparison(4, 27.1, showUsed: true, isStale: false));
-        Equal($"Weekly left {QuotaDisplay.Percent(96)} now · {QuotaDisplay.Percent(72.9)} session target",
+        Equal($"Weekly usage {QuotaDisplay.Percent(45)} · Target by session end {QuotaDisplay.Percent(59.7)}",
+            QuotaDisplay.SessionComparison(45, 59.7, showUsed: true, isStale: false));
+        Equal($"Weekly quota left {QuotaDisplay.Percent(96)} · Target by session end {QuotaDisplay.Percent(72.9)}",
             QuotaDisplay.SessionComparison(4, 27.1, showUsed: false, isStale: false));
-        Equal($"Weekly used {QuotaDisplay.Percent(30)} at last reading · {QuotaDisplay.Percent(27.1)} session target",
+        Equal($"Weekly usage at last reading {QuotaDisplay.Percent(30)} · Target by session end {QuotaDisplay.Percent(27.1)}",
             QuotaDisplay.SessionComparison(30, 27.1, showUsed: true, isStale: true));
+    }
+
+    public static void LabelsPlannedAndStaleReadings()
+    {
+        Equal("Planned usage by now", QuotaDisplay.PlannedByNow(true));
+        Equal("Planned quota left by now", QuotaDisplay.PlannedByNow(false));
+        var reading = WorkClock.Local(WorkClock.At(Monday, 9 * 60));
+        Equal($"Current session · Last reading at {reading:HH:mm}", QuotaDisplay.CurrentSessionReading(reading, Now));
+        Equal($"Current session · Last reading {reading:ddd, d MMM} at {reading:HH:mm}",
+            QuotaDisplay.CurrentSessionReading(reading, Now.AddDays(1)));
     }
 
     private static DashboardData Calculate(double used, int? deadlineHour = null, double? previousUsed = null,

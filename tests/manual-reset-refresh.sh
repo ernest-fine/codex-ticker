@@ -20,7 +20,7 @@ mkdir -p "$app/MacOS" "$profile/.codex/archived_sessions" "$profile/Library/Pref
 
 swiftc -parse-as-library -emit-library -emit-module -enable-testing -module-name CodexTicker \
     -module-cache-path "$scratch/modules" -emit-module-path "$scratch/CodexTicker.swiftmodule" \
-    *.swift -o "$scratch/libCodexTicker.dylib"
+    *.swift Widgets/QuotaWidgetView.swift -o "$scratch/libCodexTicker.dylib"
 swiftc -parse-as-library -I "$scratch" -L "$scratch" -lCodexTicker -module-cache-path "$scratch/modules" \
     tests/ManualResetRefreshTests.swift -o "$app/MacOS/ResetTest"
 

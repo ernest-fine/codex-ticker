@@ -8,7 +8,8 @@ struct RecommendationTests {
         readsFastCapabilityWithoutGuessingFromModelNames()
         liveCapabilityTakesPrecedenceOverTheCatalog()
         slowsDownWithPacingAdvice()
-        reservesQuotaForUrgentWork()
+        separatesWeeklyAdviceFromSessionAdvice()
+        forecastsWeeklyUsageWithCarryover()
         pacingAdviceIsIndependentOfTheModel()
         pausesWhenTheSessionBudgetIsUsed()
         keepsPaceWhenOnTrack()
@@ -21,7 +22,7 @@ struct RecommendationTests {
         distinguishesMissingAndExpiredReadings()
         scopesAdviceToTheVisibleReading()
         onlyGroupsMatchingSessionShares()
-        print("16 pacing and quota display checks passed")
+        print("17 pacing and quota display checks passed")
     }
 
     static func readsFastCapabilityWithoutGuessingFromModelNames() {
@@ -50,16 +51,68 @@ struct RecommendationTests {
         precondition(result.showsRecommendation)
         let used = DashboardFormat.percent(70)
         let target = DashboardFormat.percent(50)
-        precondition(result.recommendationDetail.contains("\(used) of your session budget used. Target by now is \(target)."))
+        precondition(result.recommendationDetail.contains("\(used) of your session budget used. Planned usage by now is \(target)."))
         precondition(result.budgetWarning?.recommendation == result.recommendation)
     }
 
-    static func reservesQuotaForUrgentWork() {
+    static func separatesWeeklyAdviceFromSessionAdvice() {
         let result = dashboard(used: 34, deadlineHour: 14, previousUsed: 20)
         precondition(result.guidance?.action == .slowDown && result.guidance?.weeklyRisk == true)
-        precondition(result.recommendation == "Use Codex for urgent work only", result.recommendation)
+        precondition(result.guidance?.title == "Slow down this session")
+        precondition(result.recommendation == "Reduce your weekly usage rate by about \(DashboardFormat.percent(33)).")
         precondition(result.budgetWarning?.isWeekly == true)
-        precondition(result.recommendationDetail.contains("Target by now is \(DashboardFormat.percent(50))."))
+        precondition(result.recommendationDetail == "At this pace, your weekly quota may run out Monday at 12:51.")
+        precondition(result.adviceWarning(for: .session) == result.weeklyWarning)
+        precondition(result.adviceWarning(for: .weekly) == result.sessionWarning)
+        precondition(result.sessionWarning?.detail.contains("Planned usage by now") == true)
+        precondition(result.weeklyWarning?.expiresAt == time(14))
+
+        let paused = dashboard(used: 51.7, deadlineHour: 13, previousUsed: 25)
+        precondition(paused.adviceWarning(for: .weekly)?.recommendation == "Pause non-urgent turns until your next session")
+        precondition(paused.adviceWarning(for: .session)?.isWeekly == true)
+        precondition(paused.weeklyWarning?.detail == "At this pace, your weekly quota may run out Monday at 11:24.")
+    }
+
+    static func forecastsWeeklyUsageWithCarryover() {
+        let calendar = WorkClock.calendar
+        func date(_ day: Int, _ hour: Int, _ minute: Int, _ second: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute, second: second))!
+        }
+        func session(_ start: Int, _ end: Int) -> SessionTemplate {
+            SessionTemplate(id: UUID(), name: "Work", startMinute: start, endMinute: end)
+        }
+        // 27 h 54 min planned through Friday, with 13 h 21 min 15 s still to work.
+        var schedule = WorkSchedule(sessions: [session(540, 957)])
+        schedule.setSessions([], on: .wednesday)
+        schedule.setSessions([session(570, 735), session(840, 1080)], on: .thursday)
+        schedule.setSessions([session(570, 750), session(840, 1095)], on: .friday)
+        let now = date(19, 10, 8, 45)
+        let reset = date(23, 0, 0)
+        let target = ManualResetTarget(targetAt: date(20, 18, 30), windowResetsAt: reset)
+        let latest = QuotaSample(observedAt: now, resetsAt: reset, windowMinutes: 10080, usedPercent: 45)
+        let earlier = QuotaSample(observedAt: now.addingTimeInterval(-1800), resetsAt: reset,
+                                  windowMinutes: 10080, usedPercent: 45 - 4.7502 / 2)
+        let telemetry = Telemetry(quota: latest, shortQuota: nil, history: [earlier, latest], activity: nil,
+                                  models: [], source: "Codex account", error: nil)
+        let data = dashboardData(telemetry: telemetry, history: telemetry.history, now: now, isRefreshing: false,
+                                 isDemo: false, schedule: schedule, resetTarget: target)
+        let pace = data.pace!
+        precondition(pace.planEndsAt == target.targetAt && data.usesManualResetTarget)
+        precondition(abs(pace.projectedPercent! - 108.435) < 0.001)
+        precondition(data.guidance?.action == .keepPace && data.guidance?.weeklyRisk == true)
+        precondition(data.guidance?.title == "On track this session")
+        precondition(data.sessionWarning == nil && data.showsAdvice(for: .session, now: now))
+        precondition(!data.showsAdvice(for: .weekly, now: now), "Don’t repeat the weekly forecast below the weekly panel")
+        precondition(data.recommendation == "Reduce your weekly usage rate by about \(DashboardFormat.percent(14)).")
+        precondition(data.recommendationDetail == "At this pace, your weekly quota may run out Friday at 16:28.")
+        for remaining in [false, true] {
+            let progress = pace.sessionProgress(showsRemaining: remaining)
+            precondition(DashboardFormat.carryoverDescription(progress) ==
+                         "You carried over \(DashboardFormat.percent(48.9)) from earlier sessions.")
+        }
+        let targetPercent = pace.currentSession!.cumulativeTargetPercent
+        precondition(WeeklyTargetDisplay.used.sessionComparison(used: 45, target: targetPercent, isStale: false)
+                     == "Weekly usage \(DashboardFormat.percent(45)) · Target by session end \(DashboardFormat.percent(59.7))")
     }
 
     static func pacingAdviceIsIndependentOfTheModel() {
@@ -71,7 +124,7 @@ struct RecommendationTests {
 
         let luna = Activity(observedAt: now, model: "gpt-6-luna", effort: "low", turns: 1, tokens: 3_000)
         let urgent = dashboard(used: 34, deadlineHour: 14, previousUsed: 20, activity: luna)
-        precondition(urgent.recommendation == "Use Codex for urgent work only", urgent.recommendation)
+        precondition(urgent.recommendation == dashboard(used: 34, deadlineHour: 14, previousUsed: 20).recommendation)
     }
 
     static func pausesWhenTheSessionBudgetIsUsed() {
@@ -92,6 +145,11 @@ struct RecommendationTests {
     static func skipsUnavailableOrExhaustedQuota() {
         let stale = dashboard(used: 25, deadlineHour: 13, observedAt: now.addingTimeInterval(-46 * 60))
         precondition(!stale.showsRecommendation)
+        precondition(stale.weeklyWarning == nil && stale.sessionWarning == nil)
+        precondition(DashboardFormat.staleSessionReading(at: time(9), now: now) == "Current session · Last reading at 09:00")
+        let previous = WorkClock.calendar.date(byAdding: .day, value: -1, to: time(9))!
+        precondition(DashboardFormat.staleSessionReading(at: previous, now: now)
+                     == "Current session · Last reading \(DashboardFormat.day(previous)) at 09:00")
         let spent = dashboard(used: 100)
         precondition(spent.showsRecommendation)
         precondition(spent.recommendation.hasPrefix("Weekly quota resets "))
@@ -118,10 +176,11 @@ struct RecommendationTests {
 
     static func scopesAdviceToTheVisibleReading() {
         let session = dashboard(used: 34, deadlineHour: 14, previousUsed: 25)
-        precondition(session.adviceLabel == "Session advice")
+        precondition(session.adviceLabel(for: .weekly) == "Session advice")
         precondition(session.showsAdvice(for: .weekly, now: now))
         let weekly = dashboard(used: 34, deadlineHour: 14, previousUsed: 20)
-        precondition(weekly.adviceLabel == "Weekly advice")
+        precondition(weekly.adviceLabel(for: .session) == "Weekly advice")
+        precondition(weekly.adviceLabel(for: .weekly) == "Session advice")
         precondition(weekly.showsAdvice(for: .session, now: now))
         let healthy = dashboard(used: 29, deadlineHour: 14, previousUsed: 25)
         precondition(healthy.showsRecommendation && !healthy.showsAdvice(for: .weekly, now: now))
@@ -130,7 +189,7 @@ struct RecommendationTests {
         precondition(!credit.showsAdvice(for: .session, now: now))
         precondition(credit.inlineAdvice(for: .roomToSpeedUp) == credit.recommendationDetail)
         let spent = dashboard(used: 100, deadlineHour: 13)
-        precondition(spent.adviceLabel == "Weekly limit reached")
+        precondition(spent.adviceLabel(for: .weekly) == "Weekly limit reached")
         precondition(spent.showsAdvice(for: .weekly, now: now))
     }
 
@@ -162,25 +221,26 @@ struct RecommendationTests {
     static func comparesSessionTargetOnTheWeeklyMeter() {
         let format = DashboardFormat.percent
         precondition(WeeklyTargetDisplay.used.sessionComparison(used: 4, target: 27.1, isStale: false)
-            == "Weekly used \(format(4)) now · \(format(27.1)) session target")
+            == "Weekly usage \(format(4)) · Target by session end \(format(27.1))")
         precondition(WeeklyTargetDisplay.left.sessionComparison(used: 4, target: 27.1, isStale: false)
-            == "Weekly left \(format(96)) now · \(format(72.9)) session target")
+            == "Weekly quota left \(format(96)) · Target by session end \(format(72.9))")
         precondition(WeeklyTargetDisplay.used.sessionComparison(used: 30, target: 27.1, isStale: true)
-            == "Weekly used \(format(30)) at last reading · \(format(27.1)) session target")
+            == "Weekly usage at last reading \(format(30)) · Target by session end \(format(27.1))")
     }
 
     static func presentsCarryoverCreditAndReturnsToUsage() {
         let data = dashboard(used: 15, deadlineHour: 13)
         let used = MenuBarSummary.make(data: data, now: now, focus: .session, display: .used)
         let credit = DashboardFormat.percent(40)
-        let netUsed = DashboardFormat.percent(-40)
         let target = DashboardFormat.percent(50)
         precondition(used.label == "+\(credit)", used.title)
-        precondition(used.title.contains("\(netUsed) net used"), used.title)
+        precondition(used.title.contains("\(credit) carryover credit"), used.title)
+        precondition(!used.title.contains("net used"))
 
         let left = MenuBarSummary.make(data: data, now: now, focus: .session, display: .left)
         precondition(left.label == compactPair(140, 50))
-        precondition(left.title.contains("Target \(target) left by now"))
+        precondition(left.title.contains("Planned quota left by now \(target)"))
+        precondition(left.title.contains("You carried over \(credit) from earlier sessions."))
 
         let zero = dashboard(used: 25, deadlineHour: 13)
         let zeroUsed = MenuBarSummary.make(data: zero, now: now, focus: .session, display: .used)
@@ -201,7 +261,7 @@ struct RecommendationTests {
         ))
         precondition(summary.label == compactPair(24, 28), summary.label ?? summary.title)
         precondition(summary.title.contains("\(DashboardFormat.percent(23.7)) used"))
-        precondition(summary.title.contains("Target \(DashboardFormat.percent(28.1)) used by now"))
+        precondition(summary.title.contains("Planned usage by now \(DashboardFormat.percent(28.1))"))
         precondition(summary.image(dark: false).size.width == 42)
 
         let exhausted = MenuBarSummary(period: "Afternoon", progress: QuotaProgress(
@@ -215,7 +275,7 @@ struct RecommendationTests {
             used: 0.237, target: 0.281, showsRemaining: true
         ))
         precondition(left.label == compactPair(76, 72))
-        precondition(left.title.contains("Target \(DashboardFormat.percent(71.9)) left by now"))
+        precondition(left.title.contains("Planned quota left by now \(DashboardFormat.percent(71.9))"))
 
         let withoutTarget = MenuBarSummary(period: "Weekly quota", progress: QuotaProgress(
             used: 0.237, target: nil, showsRemaining: false

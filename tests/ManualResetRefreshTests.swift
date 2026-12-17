@@ -37,7 +37,16 @@ struct ManualResetRefreshTests {
 
         switch args[1] {
         case "save":
+            guard store.heroFocus == .session, store.targetDisplay == .left else {
+                throw Failure("A new profile should default to Session and Left.")
+            }
             try await refresh(store, fixture: fixture, observed: now, reset: original)
+            store.heroFocus = .weekly
+            store.targetDisplay = .used
+            guard let selected = store.widgetSnapshot(at: Date()), selected.focus == .weekly,
+                  selected.primary?.displayedAmount == 0.12 else {
+                throw Failure("The widget did not follow the dashboard before the next refresh.")
+            }
             try checkResetHeading(store, label: "Scheduled reset", date: original)
             guard store.changeResetTarget(target), store.data.pace?.planEndsAt == target,
                   store.data.usesManualResetTarget else {
@@ -67,6 +76,10 @@ struct ManualResetRefreshTests {
             guard UserDefaults.standard.synchronize() else { throw Failure("Could not flush the test preferences.") }
         case "relaunch":
             try await refresh(store, fixture: fixture, observed: now.addingTimeInterval(4), reset: next)
+            guard store.heroFocus == .weekly, store.targetDisplay == .used,
+                  store.widgetSnapshot(at: Date())?.primary?.displayedAmount == 0.12 else {
+                throw Failure("The dashboard or widget lost the selected view across relaunch.")
+            }
             guard store.manualResetTargetDate == target, store.data.pace?.planEndsAt == target,
                   store.data.usesManualResetTarget else {
                 throw Failure("Relaunch did not restore the saved target when it became usable again.")

@@ -200,7 +200,7 @@ internal sealed class TrayQuotaCard : IDisposable
         title.Text = reading.Title;
         caption.Text = reading.Caption;
         Set(actual, reading.Actual is { } value ? $"Actual {value}" : null);
-        Set(target, reading.Target is { } expected ? $"Target by now {expected}" : null);
+        Set(target, reading.Target is { } expected ? $"Planned by now {expected}" : null);
         Set(note, reading.Note);
         ToolTipService.SetToolTip(note, reading.Note);
         ApplyAppearance();

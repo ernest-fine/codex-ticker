@@ -28,11 +28,15 @@ struct MenuBarSummary {
     var title: String {
         guard let progress else { return period }
         let actual = DashboardFormat.percent(100 * progress.displayedAmount)
-        let reading = DashboardFormat.carryoverCredit(progress).map { "\($0) carryover credit · \(actual) net used" }
+        let reading = DashboardFormat.carryoverCredit(progress).map { "\($0) carryover credit" }
             ?? "\(actual) \(direction)"
         var parts = [period, reading]
+        if progress.showsRemaining, let credit = DashboardFormat.carryoverDescription(progress) {
+            parts.append(credit)
+        }
         if let target = progress.displayedTarget {
-            parts.append("Target \(DashboardFormat.percent(100 * target)) \(direction) by now")
+            let display: WeeklyTargetDisplay = progress.showsRemaining ? .left : .used
+            parts.append("\(display.plannedLabel) \(DashboardFormat.percent(100 * target))")
         }
         if weeklyAction == .checkUsage { parts.append("Last reading") }
         return parts.joined(separator: " · ")
