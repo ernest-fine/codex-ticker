@@ -59,10 +59,6 @@ struct DashboardData {
     }
 }
 
-enum HeroFocus: String {
-    case session, weekly
-}
-
 struct Dashboard: View {
     private enum Editor: String, Identifiable {
         case sessions, workdays, resetTarget

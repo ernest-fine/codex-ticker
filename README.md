@@ -33,7 +33,9 @@ Schedules and reset times use your computer’s local time zone. The app follows
 
 In the build from this branch, choose **Window → Small quota window** or **Window → Medium quota window**. Both are also available from the Ticker menu bar item. You can move each window independently and close the dashboard while keeping Ticker running.
 
-The small view compares weekly usage with your plan. The medium view adds the remaining session budget, carryover, weekly forecast, and a countdown to your manual target or scheduled reset. Carryover is included in the session balance.
+Both sizes follow **Session** or **Weekly** and **Used** or **Left** on the dashboard. The percentage, bar and planned marker follow the same choices as the menu bar. In Session view, unused quota from earlier sessions appears as carryover credit in **Used** and adds to the balance in **Left**. Outside a session, switch to **Weekly** to see your weekly quota.
+
+The medium view also shows the other quota period, projected weekly usage and a countdown to your manual target or scheduled reset.
 
 The app also includes a WidgetKit extension for both sizes. macOS can omit locally signed builds from the widget gallery. If you have a build that appears in the gallery, Control-click the desktop, choose **Edit Widgets**, and search for **Codex Ticker**. You can also add the widget to Notification Center.
 
@@ -59,9 +61,9 @@ Run the macOS schedule checks from the project root:
 
 ```sh
 test_dir=$(mktemp -d)
-swiftc BudgetWarning.swift Controls.swift Pacing.swift ScheduleEditor.swift Telemetry.swift tests/WorkScheduleTests.swift -o "$test_dir/work-schedule-tests"
+swiftc BudgetWarning.swift Controls.swift Pacing.swift QuotaProgress.swift ScheduleEditor.swift Telemetry.swift tests/WorkScheduleTests.swift -o "$test_dir/work-schedule-tests"
 "$test_dir/work-schedule-tests"
-swiftc Advice.swift BudgetWarning.swift Controls.swift Dashboard.swift MenuBarStatus.swift Pacing.swift ScheduleEditor.swift Telemetry.swift tests/RecommendationTests.swift -o "$test_dir/recommendation-tests"
+swiftc Advice.swift BudgetWarning.swift Controls.swift Dashboard.swift MenuBarStatus.swift Pacing.swift QuotaProgress.swift ScheduleEditor.swift Telemetry.swift tests/RecommendationTests.swift -o "$test_dir/recommendation-tests"
 "$test_dir/recommendation-tests"
 ```
 
@@ -70,7 +72,7 @@ Run `./tests/manual-reset-refresh.sh` to check target persistence across refresh
 Run the widget checks from the project root with the same temporary test directory.
 
 ```sh
-swiftc -D WIDGET_TESTS Advice.swift BudgetWarning.swift Controls.swift Dashboard.swift MenuBarStatus.swift Pacing.swift ScheduleEditor.swift Telemetry.swift WidgetPublisher.swift WidgetSnapshot.swift Widgets/*.swift tests/WidgetTests.swift -o "$test_dir/widget-tests"
+swiftc -D WIDGET_TESTS Advice.swift BudgetWarning.swift Controls.swift Dashboard.swift MenuBarStatus.swift Pacing.swift QuotaProgress.swift ScheduleEditor.swift Telemetry.swift WidgetPublisher.swift WidgetSnapshot.swift Widgets/*.swift tests/WidgetTests.swift -o "$test_dir/widget-tests"
 "$test_dir/widget-tests"
 ```
 

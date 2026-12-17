@@ -15,14 +15,14 @@ for key in CFBundleShortVersionString CFBundleVersion; do
 done
 swiftc -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -application-extension \
     -Xlinker -e -Xlinker _NSExtensionMain \
-    -module-cache-path "$build_dir/modules" WidgetSnapshot.swift Widgets/*.swift \
+    -module-cache-path "$build_dir/modules" QuotaProgress.swift WidgetSnapshot.swift Widgets/*.swift \
     -o "$widget/Contents/MacOS/CodexTickerWidget"
 /usr/bin/codesign --force --sign "$identity" --timestamp=none --entitlements Widgets/Widget.entitlements "$widget"
 swiftc -O -target "$(uname -m)-apple-macosx14.0" \
     -module-cache-path "$build_dir/modules" \
     Advice.swift BudgetNotifications.swift BudgetWarning.swift CodexTicker.swift Dashboard.swift \
     Controls.swift MenuBarStatus.swift Pacing.swift ScheduleEditor.swift Telemetry.swift \
-    WidgetPublisher.swift WidgetSnapshot.swift Widgets/QuotaWidgetView.swift \
+    QuotaProgress.swift WidgetPublisher.swift WidgetSnapshot.swift Widgets/QuotaWidgetView.swift \
     -o "$app/Contents/MacOS/CodexTicker"
 /usr/bin/codesign --force --sign "$identity" --timestamp=none "$app"
 /usr/bin/codesign --verify --deep --strict "$app"

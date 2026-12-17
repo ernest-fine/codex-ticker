@@ -4,21 +4,29 @@ import Foundation
 struct WidgetSnapshot: Codable, Equatable, Sendable {
     static let kind = "CodexTicker.Quota"
     static let domain = "local.codex-pace.widget-snapshot"
-    static let key = "quota.v1"
-
-    struct Session: Codable, Equatable, Sendable {
-        let remaining: Double
-        let credit: Double
-    }
+    static let key = "quota.v2"
 
     let observedAt: Date
     let scheduledReset: Date
     let manualTarget: Date?
-    let weeklyUsed: Double
-    let planned: Double?
+    let focus: HeroFocus
+    let weekly: QuotaProgress
+    let session: QuotaProgress?
     let projected: Double?
-    let session: Session?
     let nextBoundary: Date?
+
+    var primary: QuotaProgress? { focus == .session ? session : weekly }
+
+    func reading(at date: Date) -> QuotaProgress? {
+        guard date < scheduledReset else { return nil }
+        return focus == .session && !isCurrent(at: date) ? nil : primary
+    }
+
+    func title(at date: Date) -> String {
+        if reading(at: date)?.carryoverCredit != nil { return "Carryover credit" }
+        let period = focus == .session ? "Session" : "Weekly"
+        return "\(period) \(weekly.showsRemaining ? "left" : "used")"
+    }
 
     var deadline: Date { manualTarget ?? scheduledReset }
     var validUntil: Date {

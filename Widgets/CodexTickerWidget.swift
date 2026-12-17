@@ -8,8 +8,10 @@ struct QuotaEntry: TimelineEntry {
     static func sample(at date: Date) -> Self {
         Self(date: date, snapshot: WidgetSnapshot(
             observedAt: date, scheduledReset: date.addingTimeInterval(4 * 86400),
-            manualTarget: date.addingTimeInterval(32 * 3600), weeklyUsed: 45,
-            planned: 52.1, projected: 108.4, session: .init(remaining: 148.9, credit: 48.9),
+            manualTarget: date.addingTimeInterval(32 * 3600), focus: .session,
+            weekly: .init(used: 0.45, target: 0.521, showsRemaining: true),
+            session: .init(used: -0.489, target: 0.235, showsRemaining: true, allowsNegativeUsed: true),
+            projected: 108.4,
             nextBoundary: date.addingTimeInterval(7200)
         ))
     }
@@ -60,7 +62,7 @@ struct CodexTickerWidget: Widget {
             WidgetContent(entry: entry)
         }
         .configurationDisplayName("Codex Ticker")
-        .description("Compare weekly usage with your plan. The medium widget also shows your session budget, forecast and reset timer.")
+        .description("Follow the session or weekly view selected in Ticker. The medium widget adds your weekly forecast and reset timer.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

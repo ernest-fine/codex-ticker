@@ -4,6 +4,18 @@ import SwiftUI
 @MainActor
 final class TrackerStore: ObservableObject {
     @Published private(set) var data: DashboardData
+    @Published var heroFocus: HeroFocus {
+        didSet {
+            defaults.set(heroFocus.rawValue, forKey: "heroFocus")
+            publishSelection()
+        }
+    }
+    @Published var targetDisplay: WeeklyTargetDisplay {
+        didSet {
+            defaults.set(targetDisplay.rawValue, forKey: "weeklyTargetDisplay")
+            publishSelection()
+        }
+    }
     @Published private(set) var notificationTestStatus: String?
     @Published private(set) var workdays: Set<Workday> = Workday.standard
     @Published var schedule: WorkSchedule {
@@ -43,6 +55,8 @@ final class TrackerStore: ObservableObject {
     }
 
     init() {
+        heroFocus = defaults.string(forKey: "heroFocus").flatMap(HeroFocus.init(rawValue:)) ?? .session
+        targetDisplay = defaults.string(forKey: "weeklyTargetDisplay").flatMap(WeeklyTargetDisplay.init(rawValue:)) ?? .left
         demo = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--demo") }
         let savedSchedule = defaults.data(forKey: "workSchedule").flatMap {
             try? JSONDecoder().decode(WorkSchedule.self, from: $0)
@@ -221,7 +235,22 @@ final class TrackerStore: ObservableObject {
         data = dashboardData(telemetry: telemetry, history: history,
                              now: time, isRefreshing: refreshing, isDemo: demo != nil,
                              schedule: schedule, resetTarget: resetTarget, workdays: workdays)
-        widgetPublisher.publish(data, manualTarget: manualResetTargetDate, now: time, forceReload: reloadWidget)
+        if !data.isDemo && !data.isRefreshing {
+            let snapshot = widgetSnapshot(at: time)
+            widgetPublisher.publish(snapshot, now: time, forceReload: reloadWidget)
+        }
+    }
+
+    func widgetSnapshot(at date: Date) -> WidgetSnapshot? {
+        WidgetSnapshot.make(from: data, manualTarget: manualResetTargetDate, now: date,
+                            focus: heroFocus, display: targetDisplay)
+    }
+
+    private func publishSelection() {
+        // During a refresh the last reading is still usable with a new display choice.
+        let now = currentTime
+        guard let snapshot = widgetSnapshot(at: now) else { return }
+        widgetPublisher.publish(snapshot, now: now, forceReload: true)
     }
 
     private static func example(healthy: Bool) -> (telemetry: Telemetry, now: Date) {
@@ -253,19 +282,17 @@ final class TrackerStore: ObservableObject {
 struct CodexTickerApp: App {
     @StateObject private var store = TrackerStore()
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("weeklyTargetDisplay") private var targetDisplay: WeeklyTargetDisplay = .left
-    @AppStorage("heroFocus") private var heroFocus: HeroFocus = .session
 
     var body: some Scene {
         let menuBarSummary = MenuBarSummary.make(
-            data: store.data, now: Date(), focus: heroFocus, display: targetDisplay
+            data: store.data, now: Date(), focus: store.heroFocus, display: store.targetDisplay
         )
         Window("Codex Ticker", id: "dashboard") {
             Dashboard(
                 data: store.data, schedule: $store.schedule, sessionTemplates: $store.sessionTemplates,
                 workdays: store.workdays, changeWorkdays: store.changeWorkdays,
                 manualResetTarget: store.manualResetTargetDate, changeResetTarget: store.changeResetTarget,
-                refresh: store.refresh, targetDisplay: $targetDisplay, heroFocus: $heroFocus
+                refresh: store.refresh, targetDisplay: $store.targetDisplay, heroFocus: $store.heroFocus
             )
                 .task { store.start() }
         }
@@ -322,7 +349,7 @@ struct CodexTickerApp: App {
 
     private func quotaWindow(medium: Bool) -> some View {
         let now = Date()
-        let snapshot = WidgetSnapshot.make(from: store.data, manualTarget: store.manualResetTargetDate, now: now)
+        let snapshot = store.widgetSnapshot(at: now)
         return QuotaWidgetView(snapshot: snapshot, date: now, medium: medium)
             .padding(16)
             .frame(width: medium ? 352 : 180, height: 166)

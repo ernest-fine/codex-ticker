@@ -3,26 +3,27 @@ import WidgetKit
 
 extension WidgetSnapshot {
     func needsReload(after previous: Self, at date: Date) -> Bool {
-        manualTarget != previous.manualTarget || scheduledReset != previous.scheduledReset
+        focus != previous.focus || weekly.showsRemaining != previous.weekly.showsRemaining
+            || manualTarget != previous.manualTarget || scheduledReset != previous.scheduledReset
             || nextBoundary != previous.nextBoundary || isCurrent(at: date) != previous.isCurrent(at: date)
-            || (weeklyUsed >= 100) != (previous.weeklyUsed >= 100)
-            || (session?.remaining == 0) != (previous.session?.remaining == 0)
+            || (weekly.used >= 1) != (previous.weekly.used >= 1)
+            || ((session?.used ?? 0) >= 1) != ((previous.session?.used ?? 0) >= 1)
+            || (session?.unusedCredit != nil) != (previous.session?.unusedCredit != nil)
             || ((projected ?? 0) >= 100) != ((previous.projected ?? 0) >= 100)
     }
 
-    static func make(from data: DashboardData, manualTarget: Date?, now: Date) -> Self? {
+    static func make(from data: DashboardData, manualTarget: Date?, now: Date,
+                     focus: HeroFocus, display: WeeklyTargetDisplay) -> Self? {
         guard !data.isDemo, let quota = data.quota, quota.observedAt <= now,
               (0...100).contains(quota.usedPercent), quota.resetsAt > now else { return nil }
 
         let pace = data.pace
-        let session = pace?.sessionProgress(showsRemaining: false).map {
-            Session(remaining: max(0, 1 - $0.used) * 100, credit: ($0.carryoverCredit ?? 0) * 100)
-        }
+        guard let weekly = MenuBarSummary.make(data: data, now: now, focus: .weekly, display: display).progress else { return nil }
+        let session = MenuBarSummary.make(data: data, now: now, focus: .session, display: display).progress
         let boundary = pace?.currentSession?.end ?? pace?.sessions.first { $0.start > now }?.start ?? pace?.planEndsAt
         return Self(
             observedAt: quota.observedAt, scheduledReset: quota.resetsAt, manualTarget: manualTarget,
-            weeklyUsed: quota.usedPercent, planned: DashboardFormat.weeklyTarget(for: pace),
-            projected: pace?.projectedPercent, session: session, nextBoundary: boundary
+            focus: focus, weekly: weekly, session: session, projected: pace?.projectedPercent, nextBoundary: boundary
         )
     }
 }
@@ -33,10 +34,8 @@ struct WidgetPublisher {
     private let defaults = UserDefaults(suiteName: WidgetSnapshot.domain)
     private var lastReload: Date?
 
-    mutating func publish(_ data: DashboardData, manualTarget: Date?, now: Date, forceReload: Bool) {
-        guard Bundle.main.bundleIdentifier == "local.codex-pace",
-              !data.isDemo, !data.isRefreshing, let defaults else { return }
-        let next = WidgetSnapshot.make(from: data, manualTarget: manualTarget, now: now)
+    mutating func publish(_ next: WidgetSnapshot?, now: Date, forceReload: Bool) {
+        guard Bundle.main.bundleIdentifier == "local.codex-pace", let defaults else { return }
         let previous = WidgetSnapshot.read(from: defaults)
         guard forceReload || next != previous else { return }
         if let next {

@@ -21,31 +21,78 @@ struct WidgetTests {
                           isDemo: demo, schedule: WorkSchedule(sessions: sessions), resetTarget: manual)
         }
 
-        let snapshot = WidgetSnapshot.make(from: dashboard(manual), manualTarget: target, now: now)!
-        precondition(snapshot.observedAt == now && snapshot.weeklyUsed == 20)
-        precondition(snapshot.planned == 50 && snapshot.projected == 56)
-        precondition(abs(snapshot.session!.credit - 40) < 0.001)
-        precondition(abs(snapshot.session!.remaining - 140) < 0.001)
+        func capture(_ data: DashboardData, target: Date?, at date: Date, focus: HeroFocus = .session,
+                     display: WeeklyTargetDisplay = .used) -> WidgetSnapshot? {
+            WidgetSnapshot.make(from: data, manualTarget: target, now: date, focus: focus, display: display)
+        }
+
+        let data = dashboard(manual)
+        let snapshot = capture(data, target: target, at: now)!
+        precondition(snapshot.observedAt == now && snapshot.weekly.used == 0.2)
+        precondition(snapshot.weekly.target == 0.5 && snapshot.projected == 56)
+        precondition(abs(snapshot.session!.carryoverCredit! - 0.4) < 0.001)
+        precondition(snapshot.title(at: now) == "Carryover credit")
+        precondition(abs(snapshot.primary!.barFraction - 0.4 / 1.4) < 0.001)
+        precondition(abs(snapshot.primary!.markerFraction! - 0.9 / 1.4) < 0.001)
         precondition(snapshot.deadline == target)
         let end = now.addingTimeInterval(1800)
         precondition(snapshot.isCurrent(at: now) && !snapshot.isCurrent(at: end))
         precondition(QuotaProvider.transitionDates(after: now, snapshot: snapshot) == [end, target, reset])
         precondition(QuotaProvider.transitionDates(after: reset, snapshot: snapshot).isEmpty)
+        precondition(snapshot.reading(at: end) == nil)
 
-        let cleared = WidgetSnapshot.make(from: dashboard(nil), manualTarget: nil, now: now)!
+        // At 10:15 the session is 25% complete but the weekly plan is 41.67% complete.
+        let early = now.addingTimeInterval(-900)
+        let sample = QuotaSample(observedAt: early, resetsAt: reset, windowMinutes: 10080, usedPercent: 20)
+        let earlyReading = Telemetry(quota: sample, shortQuota: nil, history: [sample], activity: nil,
+                                     models: [], source: "Test", error: nil)
+        let earlyData = dashboardData(telemetry: earlyReading, history: [], now: early, isRefreshing: false,
+                                      isDemo: false, schedule: WorkSchedule(sessions: sessions), resetTarget: manual)
+        for focus in [HeroFocus.session, .weekly] {
+            for display in WeeklyTargetDisplay.allCases {
+                let view = capture(earlyData, target: target, at: early, focus: focus, display: display)!
+                let menu = MenuBarSummary.make(data: earlyData, now: early, focus: focus, display: display)
+                precondition(view.reading(at: early) == menu.progress && view.primary != nil)
+                let used = focus == .session ? -0.4 : 0.2
+                let planned = focus == .session ? 0.25 : 1.25 / 3
+                let meter = view.primary!
+                precondition(abs(meter.displayedAmount - (display == .left ? 1 - used : used)) < 0.001)
+                precondition(abs(meter.displayedTarget! - (display == .left ? 1 - planned : planned)) < 0.001)
+                let flipped = capture(earlyData, target: target, at: early, focus: focus, display: display.complement)!
+                precondition(flipped.needsReload(after: view, at: early))
+                let other = capture(earlyData, target: target, at: early,
+                                    focus: focus == .session ? .weekly : .session, display: display)!
+                precondition(other.needsReload(after: view, at: early))
+            }
+        }
+        let idle = dashboardData(telemetry: reading, history: [], now: now, isRefreshing: false,
+                                 isDemo: false, schedule: WorkSchedule(sessions: []), workdays: [])
+        let offHours = capture(idle, target: nil, at: now)!
+        precondition(offHours.isCurrent(at: now) && offHours.reading(at: now) == nil)
+        precondition(offHours.weekly.target == nil && offHours.weekly.used == 0.2)
+        let weekly = capture(data, target: target, at: now, focus: .weekly, display: .left)!
+        precondition(weekly.title(at: now) == "Weekly left")
+        precondition(weekly.reading(at: end)?.displayedAmount == 0.8 && !weekly.isCurrent(at: end))
+
+        let cleared = capture(dashboard(nil), target: nil, at: now)!
         precondition(cleared.deadline == reset && cleared.manualTarget == nil)
+        precondition(cleared.title(at: now) == "Session used")
+        precondition(cleared.primary!.displayedAmount > 1 && cleared.primary!.barFraction == 1)
+        let exhausted = capture(dashboard(nil), target: nil, at: now, display: .left)!
+        precondition(exhausted.title(at: now) == "Session left" && exhausted.primary!.displayedAmount == 0)
         precondition(cleared.needsReload(after: snapshot, at: now))
         precondition(!snapshot.needsReload(after: snapshot, at: now))
         let risk = WidgetSnapshot(observedAt: now, scheduledReset: reset, manualTarget: target,
-                                  weeklyUsed: 20, planned: 50, projected: 101, session: snapshot.session, nextBoundary: end)
+                                  focus: .session, weekly: snapshot.weekly, session: snapshot.session,
+                                  projected: 101, nextBoundary: end)
         precondition(risk.needsReload(after: snapshot, at: now))
         let later = reset.addingTimeInterval(3600)
         let saved = ManualResetTarget(targetAt: later, windowResetsAt: reset)
-        let suspended = WidgetSnapshot.make(from: dashboard(saved), manualTarget: later, now: now)!
+        let suspended = capture(dashboard(saved), target: later, at: now)!
         precondition(suspended.deadline == later && suspended.projected == cleared.projected)
         precondition(QuotaProvider.transitionDates(after: now, snapshot: suspended) == [end, reset])
-        precondition(WidgetSnapshot.make(from: dashboard(nil, demo: true), manualTarget: nil, now: now) == nil)
-        precondition(WidgetSnapshot.make(from: dashboard(nil), manualTarget: nil, now: reset) == nil)
+        precondition(capture(dashboard(nil, demo: true), target: nil, at: now) == nil)
+        precondition(capture(dashboard(nil), target: nil, at: reset) == nil)
         let example = QuotaEntry.sample(at: now).snapshot!
         precondition(!example.isCurrent(at: now.addingTimeInterval(45 * 60)))
         precondition(!example.isCurrent(at: now.addingTimeInterval(-1)))
@@ -57,6 +104,6 @@ struct WidgetTests {
         precondition(WidgetSnapshot.read(from: defaults) == snapshot)
         defaults.set(Data("invalid".utf8), forKey: WidgetSnapshot.key)
         precondition(WidgetSnapshot.read(from: defaults) == nil)
-        print("Widget snapshot, forecast, rollover, stale data and storage checks passed.")
+        print("Widget selection, carryover, forecast, rollover, stale data and storage checks passed.")
     }
 }

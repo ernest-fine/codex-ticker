@@ -15,7 +15,10 @@ struct QuotaWidgetView: View {
                     .foregroundStyle(accent)
                     .widgetAccentable()
                     .accessibilityHidden(true)
-                Text("Weekly usage").fontWeight(.semibold)
+                Text(snapshot?.title(at: date) ?? "Codex Ticker")
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 if medium, let snapshot {
                     Spacer(minLength: 4)
                     timestamp(snapshot)
@@ -26,7 +29,13 @@ struct QuotaWidgetView: View {
             if let snapshot, date < snapshot.scheduledReset {
                 let current = snapshot.isCurrent(at: date)
                 HStack(spacing: 14) {
-                    weekly(snapshot, current: current)
+                    if let reading = snapshot.reading(at: date) {
+                        meter(reading, current: current)
+                    } else {
+                        Text(current ? "Outside work hours" : "Refresh in Ticker")
+                            .font(.callout.weight(.medium))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    }
                     if medium {
                         Divider()
                         details(snapshot, current: current)
@@ -52,29 +61,30 @@ struct QuotaWidgetView: View {
         .monospacedDigit()
     }
 
-    private func weekly(_ snapshot: WidgetSnapshot, current: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(percent(snapshot.weeklyUsed))
+    private func meter(_ reading: QuotaProgress, current: Bool) -> some View {
+        let credit = reading.carryoverCredit
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(percent(100 * (credit ?? max(0, reading.displayedAmount))))
                 .font(.system(size: 36, weight: .bold, design: .rounded))
                 .minimumScaleFactor(0.7)
                 .lineLimit(1)
             GeometryReader { area in
                 Capsule().fill(.quaternary)
                 Capsule()
-                    .fill(current ? accent : Color.secondary)
-                    .frame(width: area.size.width * min(1, max(0, snapshot.weeklyUsed / 100)))
+                    .fill(current ? (credit == nil ? accent : Color.blue) : Color.secondary)
+                    .frame(width: area.size.width * reading.barFraction)
                     .widgetAccentable()
-                if current, let planned = snapshot.planned {
+                if current, let marker = reading.markerFraction {
                     Capsule()
                         .fill(.primary)
                         .frame(width: 2, height: 11)
-                        .offset(x: (area.size.width - 2) * min(1, max(0, planned / 100)), y: -2.5)
+                        .offset(x: (area.size.width - 2) * marker, y: -2.5)
                 }
             }
             .frame(height: 6)
             .accessibilityHidden(true)
-            if current, let planned = snapshot.planned {
-                Text("Planned by now \(percent(planned))")
+            if current, let planned = reading.displayedTarget {
+                Text("Planned by now \(percent(planned * 100))")
             } else {
                 Text(current ? "No work scheduled" : "Last reading")
             }
@@ -89,19 +99,33 @@ struct QuotaWidgetView: View {
     @ViewBuilder private func details(_ snapshot: WidgetSnapshot, current: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if current {
-                if let session = snapshot.session {
-                    metric("Session left", percent(session.remaining))
-                    metric("Incl. carryover", percent(session.credit), tint: session.credit > 0 ? .blue : .primary)
+                if snapshot.focus == .session {
+                    metric(snapshot.weekly.showsRemaining ? "Weekly left" : "Weekly used",
+                           percent(snapshot.weekly.displayedAmount * 100))
+                } else if let session = snapshot.session {
+                    if let credit = session.carryoverCredit {
+                        metric("Session credit", percent(credit * 100), tint: .blue)
+                    } else {
+                        metric(session.showsRemaining ? "Session left" : "Session used",
+                               percent(max(0, session.displayedAmount) * 100))
+                    }
                 } else {
                     Text("Outside work hours").foregroundStyle(.secondary)
                 }
+                if let session = snapshot.session, let credit = session.unusedCredit {
+                    if session.showsRemaining {
+                        metric("Session credit", percent(credit * 100), tint: .blue)
+                    } else {
+                        metric("Session left", percent((1 + credit) * 100))
+                    }
+                }
                 if let projected = snapshot.projected {
-                    metric("Weekly forecast", percent(projected), tint: projected >= 100 ? .orange : .primary)
+                    metric("Est. weekly use", percent(projected), tint: projected >= 100 ? .orange : .primary)
                 } else {
                     Text("No forecast yet").foregroundStyle(.secondary)
                 }
             } else {
-                Text("Open Ticker to refresh your session and forecast.")
+                Text("Forecast unavailable")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
