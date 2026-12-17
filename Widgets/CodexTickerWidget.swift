@@ -32,7 +32,7 @@ struct QuotaProvider: TimelineProvider {
         completion(Timeline(entries: [entry] + transitions, policy: .after(nextRead)))
     }
 
-    // WidgetKit may defer a reload. Retire old readings and timers even then.
+    // WidgetKit may defer a reload. Retire old readings even then.
     static func transitionDates(after date: Date, snapshot: WidgetSnapshot?) -> [Date] {
         guard let snapshot else { return [] }
         return Set([snapshot.validUntil, snapshot.deadline, snapshot.scheduledReset])
@@ -62,7 +62,7 @@ struct CodexTickerWidget: Widget {
             WidgetContent(entry: entry)
         }
         .configurationDisplayName("Codex Ticker")
-        .description("Follow the session or weekly view selected in Ticker. The medium widget adds your weekly forecast and reset timer.")
+        .description("Compare your session or weekly quota with your plan. The medium widget also shows your weekly forecast.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
