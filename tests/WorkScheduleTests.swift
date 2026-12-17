@@ -14,12 +14,13 @@ struct WorkScheduleTests {
         showsSignedSessionUsageWithoutAnOpeningReading()
         drawsCarryoverBeforeTheScheduledQuota()
         usesTheScheduleForTheTargetAndChecksStaleReadings()
+        roundsWeeklySlowdownWithoutOverstatingWholePercents()
         warnsWhenAPaceCanReachTheTargetSoon()
         warnsAtTheLimitAndSkipsStaleReadings()
         sessionChangeUsesTheLatestReadingWithinTheSession()
         sessionChangeSkipsMissingStaleAndResetReadings()
         try retainsManualResetTargetAcrossRefresh()
-        print("15 pacing and schedule tests passed")
+        print("16 pacing and schedule tests passed")
     }
 
     static func retainsManualResetTargetAcrossRefresh() throws {
@@ -267,6 +268,22 @@ struct WorkScheduleTests {
         let late = sample(hour: 10, minute: 50, used: 38)
         let nearingEnd = carryoverPace(late, history: [sample(hour: 10, minute: 20, used: 35)])
         precondition(budgetNotification(for: nearingEnd, quota: late, now: late.observedAt) == nil)
+    }
+
+    static func roundsWeeklySlowdownWithoutOverstatingWholePercents() {
+        // With half an hour left, another half hour at this rate repeats the last interval's spend.
+        func reduction(_ used: Double, from previous: Double) -> Int? {
+            let quota = sample(hour: 13, minute: 30, used: used)
+            let pace = carryoverPace(quota, history: [sample(hour: 13, used: previous)])
+            return pace.weeklyUsageReductionPercent
+        }
+        precondition(reduction(85, from: 75) == nil)
+        precondition(reduction(85, from: 70) == 1, "Avoid a zero-percent recommendation at the warning threshold")
+        precondition(reduction(80.2, from: 60.2) == 1)
+        precondition(reduction(85, from: 65) == 25)
+        precondition(reduction(85, from: 64) == 29)
+        precondition(reduction(100, from: 85) == nil)
+        precondition(carryoverPace(sample(hour: 13, used: 85)).weeklyUsageReductionPercent == nil)
     }
 
     static func warnsAtTheLimitAndSkipsStaleReadings() {

@@ -11,7 +11,7 @@ final class TrackerStore: ObservableObject {
             if demo == nil, let encoded = try? JSONEncoder().encode(schedule) {
                 defaults.set(encoded, forKey: "workSchedule")
             }
-            updateDashboard()
+            updateDashboard(reloadWidget: true)
         }
     }
     @Published var sessionTemplates: [SavedSessionTemplate] = [] {
@@ -32,6 +32,7 @@ final class TrackerStore: ObservableObject {
     private var latestObservedQuota: QuotaSample?
     private var history: [QuotaSample] = []
     private var resetTarget: ManualResetTarget?
+    private var widgetPublisher = WidgetPublisher()
 
     var manualResetTargetDate: Date? {
         guard let resetTarget, let quota = data.quota,
@@ -96,7 +97,7 @@ final class TrackerStore: ObservableObject {
             defaults.set(encoded, forKey: "workdays")
         }
         let now = currentTime
-        updateDashboard(now: now)
+        updateDashboard(now: now, reloadWidget: true)
         updateBudgetWarning(now: now)
     }
 
@@ -187,7 +188,7 @@ final class TrackerStore: ObservableObject {
                 }
             }
             refreshing = false
-            updateDashboard(now: now)
+            updateDashboard(now: now, reloadWidget: force)
             updateBudgetWarning(now: now)
         }
     }
@@ -215,11 +216,12 @@ final class TrackerStore: ObservableObject {
         notifications.update(warning)
     }
 
-    private func updateDashboard(now: Date? = nil) {
+    private func updateDashboard(now: Date? = nil, reloadWidget: Bool = false) {
         let time = now ?? currentTime
         data = dashboardData(telemetry: telemetry, history: history,
                              now: time, isRefreshing: refreshing, isDemo: demo != nil,
                              schedule: schedule, resetTarget: resetTarget, workdays: workdays)
+        widgetPublisher.publish(data, manualTarget: manualResetTargetDate, now: time, forceReload: reloadWidget)
     }
 
     private static func example(healthy: Bool) -> (telemetry: Telemetry, now: Date) {
@@ -277,6 +279,18 @@ struct CodexTickerApp: App {
             }
         }
 
+        Window("Small quota window", id: "quota-small") {
+            quotaWindow(medium: false)
+        }
+        .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar)
+
+        Window("Medium quota window", id: "quota-medium") {
+            quotaWindow(medium: true)
+        }
+        .windowResizability(.contentSize)
+        .windowStyle(.hiddenTitleBar)
+
         MenuBarExtra {
             Text(menuBarSummary.title)
             Divider()
@@ -288,6 +302,14 @@ struct CodexTickerApp: App {
                 NSApp.activate()
                 store.start()
             }
+            Button("Open small quota window") {
+                openWindow(id: "quota-small")
+                NSApp.activate()
+            }
+            Button("Open medium quota window") {
+                openWindow(id: "quota-medium")
+                NSApp.activate()
+            }
             Button("Refresh usage", action: store.refresh)
                 .disabled(store.data.isRefreshing)
             Divider()
@@ -296,5 +318,14 @@ struct CodexTickerApp: App {
         } label: {
             MenuBarStatusLabel(summary: menuBarSummary)
         }
+    }
+
+    private func quotaWindow(medium: Bool) -> some View {
+        let now = Date()
+        let snapshot = WidgetSnapshot.make(from: store.data, manualTarget: store.manualResetTargetDate, now: now)
+        return QuotaWidgetView(snapshot: snapshot, date: now, medium: medium)
+            .padding(16)
+            .frame(width: medium ? 352 : 180, height: 166)
+            .task { store.start() }
     }
 }

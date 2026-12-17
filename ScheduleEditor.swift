@@ -119,7 +119,7 @@ struct ScheduleEditor: View {
             if draft.applyScope == .editedDays {
                 dayBar
                 if !workdays.contains(draft.day) {
-                    Text("\(draft.day.title) is off in Work days.")
+                    Text("\(draft.day.title) is excluded from your quota plan.")
                         .font(.caption)
                         .foregroundStyle(Graphite.muted)
                 }
@@ -226,7 +226,7 @@ struct ScheduleEditor: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ScheduleDayButtonStyle(selected: selected, isWorkday: isWorkday))
-                .accessibilityLabel(isWorkday ? day.title : "\(day.title), off")
+                .accessibilityLabel(isWorkday ? day.title : "\(day.title), excluded from your quota plan")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }

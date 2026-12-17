@@ -35,13 +35,16 @@ internal static class ScheduleChecks
             ("The weekly display prioritizes saved targets independently of pacing", DisplaysSavedResetTarget),
             ("Passed reset targets retire with their quota window", RetiresPassedManualResetTarget),
             ("Over-pace advice calls for fewer turns", RecommendationChecks.SlowsDownWithPacingAdvice),
-            ("Projected weekly exhaustion reserves quota for urgent work", RecommendationChecks.ReservesQuotaForUrgentWork),
+            ("Weekly advice leaves a healthy session on track", RecommendationChecks.KeepsWeeklyRiskSeparate),
+            ("Weekly forecasts skip breaks and days off", RecommendationChecks.ForecastsAcrossWorkdays),
+            ("Session and weekly warnings can coexist", RecommendationChecks.KeepsBothWarnings),
             ("Pacing advice is independent of model and effort", RecommendationChecks.PacingAdviceIsIndependentOfTheModel),
             ("A used session budget prompts a pause", RecommendationChecks.PausesWhenTheSessionBudgetIsUsed),
             ("On-pace advice keeps the current pace", RecommendationChecks.KeepsPaceWhenOnTrack),
             ("Stale or exhausted quota gives the appropriate pacing advice", RecommendationChecks.SkipsUnavailableOrExhaustedQuota),
             ("Session advice explains whether the budget will last", RecommendationChecks.ShowsSessionBudgetOutlook),
             ("Session targets match the selected weekly meter", RecommendationChecks.ComparesSessionTargetOnTheWeeklyMeter),
+            ("Planned and stale readings identify the right time", RecommendationChecks.LabelsPlannedAndStaleReadings),
         ];
 
         foreach (var (name, check) in checks)

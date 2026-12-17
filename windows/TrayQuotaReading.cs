@@ -57,7 +57,7 @@ internal sealed record TrayQuotaReading(
         string figures = targetText is null ? actualText : $"{actualText} / {targetText}";
         string caption = $"{figures} {kind}";
         string tooltip = $"{period} · {actualText} {kind}";
-        if (targetText is not null) tooltip += $" · Target {targetText} {kind} by now";
+        if (targetText is not null) tooltip += $" · {QuotaDisplay.PlannedByNow(showUsed)} {targetText}";
         if (note is not null) tooltip += $" · {note}";
         double amount = Math.Clamp((showUsed ? used : 100 - used) / 100, 0, 1);
         double? marker = target is { } targetAmount

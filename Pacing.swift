@@ -220,6 +220,12 @@ struct SessionGuidance {
     let action: PaceAction
     let budgetOutlook: String?
     let weeklyRisk: Bool
+
+    var title: String {
+        if weeklyRisk && action == .keepPace { return "On track this session" }
+        if weeklyRisk && action == .slowDown { return "Slow down this session" }
+        return action.title
+    }
 }
 
 struct Pace {
@@ -235,6 +241,17 @@ struct Pace {
     let sessionProjectedRoomToTarget: Double?
     let sessionTargetFraction: Double?
     let sessionUsageChange: Double?
+
+    var weeklyUsageReductionPercent: Int? {
+        guard let projectedPercent, projectedPercent >= 100,
+              let recentRate, recentRate > 0, remainingWorkHours > 0 else { return nil }
+        // Only future usage can be reduced. Round up so the suggested cut covers the overshoot.
+        let futureUsage = recentRate * remainingWorkHours
+        let reduction = 100 * (projectedPercent - 100) / futureUsage
+        guard reduction.isFinite, reduction < 100 else { return nil }
+        // An exact 1% can evaluate to 1.0000000000000142% after subtracting the quota limit.
+        return max(1, Int(ceil(reduction - 1e-9)))
+    }
 
     var sessionUsedFraction: Double? {
         guard let share = currentSession?.targetPercent, share > 0, let sessionRoomToTarget else { return nil }
@@ -292,10 +309,13 @@ struct QuotaProgress {
     var displayedAmount: Double { displayedFraction(forUsed: used) }
     var displayedTarget: Double? { target.map(displayedFraction(forUsed:)) }
 
-    var carryoverCredit: Double? {
-        let credit = -displayedAmount
+    var unusedCredit: Double? {
+        guard allowsNegativeUsed else { return nil }
+        let credit = -used
         return credit.isFinite && 100 * credit > Self.zeroDisplayThreshold ? credit : nil
     }
+
+    var carryoverCredit: Double? { showsRemaining ? nil : unusedCredit }
 
     var barFraction: Double {
         if let carryoverCredit { return carryoverCredit / (1 + carryoverCredit) }
@@ -351,9 +371,9 @@ func sessionGuidance(for pace: Pace, quota: QuotaSample?, now: Date) -> SessionG
     let action: PaceAction
     if weeklyExhausted || sessionStatus == .budgetUsed {
         action = .pause
-    } else if weeklyRisk || projectedOverBudget || sessionStatus == .overPace {
+    } else if projectedOverBudget || sessionStatus == .overPace {
         action = .slowDown
-    } else if let deviation = pace.sessionDeviation, -deviation >= max(0.5, session.targetPercent * 0.10) {
+    } else if !weeklyRisk, let deviation = pace.sessionDeviation, -deviation >= max(0.5, session.targetPercent * 0.10) {
         action = .roomToSpeedUp
     } else {
         action = sessionStatus == .onTrack ? .keepPace : .awaitingReadings

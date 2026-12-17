@@ -214,14 +214,15 @@ internal sealed class MainWindow : Window
         Set(shortQuota, state.ShortQuota is { } shortWindow
             ? $"{Duration(TimeSpan.FromMinutes(shortWindow.WindowMinutes))} limit · {Percent(shortWindow.UsedPercent)} used · Resets {Stamp(shortWindow.ResetsAt)}"
             : null);
-        suggestion.Visibility = state.ShowsRecommendation && !adviceIncluded
+        var warning = state.AdviceWarning(showWeekly);
+        suggestion.Visibility = state.ShowsRecommendation && (state.Warning is null ? !adviceIncluded : warning is not null)
             ? Visibility.Visible : Visibility.Collapsed;
         Set(suggestionLabel, state.Quota?.UsedPercent >= 100 ? state.Status
-            : state.Warning is not { } warning ? "Pacing advice"
-            : warning.Key.StartsWith("weekly.", StringComparison.Ordinal) ? "Weekly advice" : "Session advice");
-        Set(suggestionText, state.Recommendation);
-        bool repeatsPause = state.Quota?.UsedPercent >= 100 || (!showWeekly && state.Guidance?.Action == SessionAction.Pause);
-        Set(suggestionDetail, repeatsPause ? null : state.RecommendationDetail);
+            : warning is null ? "Pacing advice" : warning == state.WeeklyWarning ? "Weekly advice" : "Session advice");
+        Set(suggestionText, warning?.Recommendation ?? state.Recommendation);
+        bool repeatsPause = state.Quota?.UsedPercent >= 100 ||
+            (!showWeekly && state.WeeklyWarning is null && state.Guidance?.Action == SessionAction.Pause);
+        Set(suggestionDetail, repeatsPause ? null : warning?.Detail ?? state.RecommendationDetail);
     }
 
     private bool RenderSession(DashboardData state)
@@ -253,10 +254,10 @@ internal sealed class MainWindow : Window
         if (QuotaDisplay.SessionUsage(pace) is { } usage)
         {
             double? target = pace.SessionTarget / pace.SessionBudget * 100;
-            string prefix = pace.SessionStartInferred ? "Estimated " : "";
-            readout.Children.Add(Readings($"{prefix}Session quota {kind}", Oriented(usage.Fraction * 100), target,
+            var label = pace.SessionStartInferred ? $"Estimated session quota {kind}" : $"Session quota {kind}";
+            readout.Children.Add(Readings(label, Oriented(usage.Fraction * 100), target,
                 state.SessionDelta?.Caption(preferences.ShowUsed)));
-            readout.Children.Add(Progress($"Session quota {kind}", usage.Fraction * 100, target));
+            readout.Children.Add(Progress(label, usage.Fraction * 100, target));
         }
         else
         {
@@ -278,20 +279,16 @@ internal sealed class MainWindow : Window
         string? guidance = action switch
         {
             SessionAction.CheckUsage => "Refresh to see how much quota is available.",
-            SessionAction.Pause when state.Quota?.UsedPercent >= 100 => "Your weekly quota is used up.",
             SessionAction.Pause => "You’ve reached your session target.",
             _ => state.Guidance?.BudgetOutlook,
         };
         if (guidance is not null) details.Children.Add(Text(guidance, 16));
-        if (action != SessionAction.Pause && state.Guidance?.WeeklyRisk == true)
-            details.Children.Add(Text("Weekly quota may run out before reset.", 16));
         if (pace.SessionBudget is null && action != SessionAction.CheckUsage)
             details.Children.Add(Text("Session percentages need a reading near the start of the session.", 16));
         bool inlineAdvice = state.ShowsRecommendation && state.Warning is null &&
             action is SessionAction.KeepPace or SessionAction.RoomToSpeedUp;
-        if (inlineAdvice)
-            details.Children.Add(Text(state.RecommendationDetail, 16, secondary: true));
-        heroContent.Children.Add(Pair(readout, GuidancePanel(Planner.ActionLabel(action), details,
+        var actionLabel = Planner.ActionLabel(action, state.Guidance?.WeeklyRisk == true);
+        heroContent.Children.Add(Pair(readout, GuidancePanel(actionLabel, details,
             action switch
             {
                 SessionAction.SlowDown => caution,
@@ -314,7 +311,7 @@ internal sealed class MainWindow : Window
             : $"Resets {Day(WorkClock.Day(quota.ResetsAt))} at {Time(quota.ResetsAt)}");
         double? target = pace is { Sessions.Count: > 0 } ? pace.TargetPercent : null;
         string kind = preferences.ShowUsed ? "used" : "left";
-        var (label, message, tone) = WeeklyAdvice(quota, pace);
+        var (label, message, tone) = WeeklyAdvice(quota, pace, state.WeeklyWarning);
         bool lastReading = expired || IsStale(quota, renderedNow);
         string readingLabel = lastReading ? $"Last reading · {kind}" : $"Weekly quota {kind}";
         var readout = Stack(12, Readings(readingLabel, Oriented(quota.UsedPercent), target),
@@ -325,7 +322,9 @@ internal sealed class MainWindow : Window
         bool inlineAdvice = tone == onPace && state.ShowsRecommendation && state.Warning is null;
         if (inlineAdvice) message = state.RecommendationDetail;
         if (tone == onPace && state.Warning is not null) label = "On pace this week";
-        heroContent.Children.Add(Pair(readout, GuidancePanel(label, Text(message, 16), tone),
+        var advice = Stack(7, Text(message, 16));
+        if (state.WeeklyWarning is { } weekly) advice.Children.Add(Text(weekly.Detail, 16));
+        heroContent.Children.Add(Pair(readout, GuidancePanel(label, advice, tone),
             600, firstWeight: 1.32));
 
         var detail = Stack(10);
@@ -365,7 +364,7 @@ internal sealed class MainWindow : Window
         return inlineAdvice;
     }
 
-    private (string Label, string Message, Brush Tone) WeeklyAdvice(QuotaSample quota, Pace? pace)
+    private (string Label, string Message, Brush Tone) WeeklyAdvice(QuotaSample quota, Pace? pace, BudgetWarning? warning)
     {
         if (quota.ResetsAt <= renderedNow)
             return ("Waiting for reset data", "Refresh for a reading from the new quota window.", muted);
@@ -374,11 +373,13 @@ internal sealed class MainWindow : Window
         if (quota.UsedPercent >= 100)
             return ("Pause", "You’ve reached your weekly quota limit.", risk);
         if (pace is null || pace.RemainingWorkHours == 0)
-            return ("Off hours", "No work hours are scheduled before your next reset.", muted);
-        if (pace.ProjectedPercent is not { } projection)
+            return ("Off hours", pace is not null && pace.PlanEndsAt < quota.ResetsAt
+                ? "No more work is scheduled before your manual reset target."
+                : "No work hours are scheduled before your next reset.", muted);
+        if (pace.ProjectedPercent is null)
             return ("Checking", "Waiting for more usage readings during work hours.", muted);
-        if (projection >= 100)
-            return ("Slow down", "At this pace, you could reach your weekly limit before reset.", caution);
+        if (warning is not null)
+            return ("Weekly advice", warning.Recommendation, caution);
         return ("Keep this pace", "Your recent pace fits your remaining weekly quota.", onPace);
     }
 
@@ -409,7 +410,7 @@ internal sealed class MainWindow : Window
         FrameworkElement readings = main;
         if (target is { } value && double.IsFinite(value))
         {
-            var label = Text($"Target {(preferences.ShowUsed ? "used" : "left")} by now", 16, secondary: true);
+            var label = Text(QuotaDisplay.PlannedByNow(preferences.ShowUsed), 16, secondary: true);
             var number = Text(Oriented(value), 36, strong: true);
             var planned = Stack(2, label, number);
             planned.VerticalAlignment = VerticalAlignment.Bottom;
@@ -433,7 +434,7 @@ internal sealed class MainWindow : Window
         };
         AutomationProperties.SetName(progress, label);
         if (target is not { } value || !double.IsFinite(value)) return progress;
-        AutomationProperties.SetHelpText(progress, $"Target by now is {Oriented(value)}.");
+        AutomationProperties.SetHelpText(progress, $"{QuotaDisplay.PlannedByNow(preferences.ShowUsed)} is {Oriented(value)}.");
         var track = new Grid { Height = 13 };
         track.Children.Add(progress);
         double fraction = Math.Clamp((preferences.ShowUsed ? value : 100 - value) / 100, 0, 1);
@@ -462,6 +463,7 @@ internal sealed class MainWindow : Window
             : preferences.Workdays.Length == 0 ? "No work days selected."
             : !preferences.Workdays.Any(day => schedule.EntriesOn(day).Count > 0) ? "No sessions configured."
             : state.Pace is null ? "Work sessions appear with the weekly quota."
+            : state.Pace.PlanEndsAt < state.Quota?.ResetsAt ? "No work is scheduled before your manual reset target."
             : "The quota window contains no scheduled work hours.");
         planScroller.Visibility = days.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -531,10 +533,10 @@ internal sealed class MainWindow : Window
         }
         if (active && quota is not null && quota.ObservedAt <= now && now < quota.ResetsAt)
         {
+            var stale = IsStale(quota, now);
             details.Children.Add(Pair(targetValue, PlanReading($"Actual {kind}", Oriented(quota.UsedPercent)), 174));
             var room = Math.Round(session.CumulativeTargetPercent - quota.UsedPercent, 1);
-            var stale = IsStale(quota, now);
-            var note = Text(stale ? $"Last reading {Stamp(quota.ObservedAt)} · Now"
+            var note = Text(stale ? QuotaDisplay.CurrentSessionReading(quota.ObservedAt, now)
                 : room > 0 ? $"{Percent(room)} available · Now"
                 : room < 0 ? $"{Percent(-room)} over target · Now" : "At target · Now", 14);
             note.Foreground = stale ? muted : room < 0 ? risk : onPace;

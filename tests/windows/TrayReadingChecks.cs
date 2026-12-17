@@ -18,10 +18,11 @@ internal static class TrayReadingChecks
         Equal(TrayQuotaTone.OverTarget, used.Tone);
         Contains(used.Tooltip, "Weekly quota");
         Contains(used.Tooltip, "39% used");
-        Contains(used.Tooltip, "Target 31% used by now");
+        Contains(used.Tooltip, "Planned usage by now 31%");
 
         var left = TrayQuotaReading.Make(data, Now, showWeekly: true, showUsed: false);
         Equal("61% / 69% left", left.Caption);
+        Contains(left.Tooltip, "Planned quota left by now 69%");
         Near(0.61, left.Amount);
         Near(0.69, left.Marker);
         Equal(used.Tone, left.Tone);
@@ -36,7 +37,7 @@ internal static class TrayReadingChecks
         Near(0.4, used.Amount);
         Near(0.3, used.Marker);
         Contains(used.Tooltip, "Afternoon");
-        Contains(used.Tooltip, "Target 30% used by now");
+        Contains(used.Tooltip, "Planned usage by now 30%");
 
         var left = TrayQuotaReading.Make(data, Now, showWeekly: false, showUsed: false);
         Equal("60% / 70% left", left.Caption);

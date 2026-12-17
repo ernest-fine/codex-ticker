@@ -12,8 +12,42 @@ private func modelName(_ id: String, in models: [ModelOption]) -> String {
 
 private func sessionUsageDetail(_ pace: Pace) -> String? {
     guard let used = pace.sessionUsedFraction, let target = pace.sessionTargetFraction else { return nil }
+    if let credit = DashboardFormat.carryoverDescription(pace.sessionProgress(showsRemaining: false)) {
+        return credit
+    }
     return "\(DashboardFormat.percent(used * 100)) of your session budget used. " +
-        "Target by now is \(DashboardFormat.percent(target * 100))."
+        "Planned usage by now is \(DashboardFormat.percent(target * 100))."
+}
+
+private func sessionAdvice(for pace: Pace, quota: QuotaSample, action: PaceAction?) -> BudgetWarning? {
+    guard let session = pace.currentSession, quota.usedPercent < 100 else { return nil }
+    if action == .pause {
+        return BudgetWarning(scope: .session(session), reset: quota.resetsAt,
+                             recommendation: "Pause non-urgent turns until your next session",
+                             detail: "You’ve reached your session target.")
+    }
+    guard action == .slowDown else { return nil }
+    let forecast = (pace.sessionProjectedRoomToTarget ?? 0) < -0.75
+        ? "At this pace, you could reach your session target before the session ends." : nil
+    let detail = [sessionUsageDetail(pace), forecast].compactMap { $0 }.joined(separator: " ")
+    return BudgetWarning(scope: .session(session), reset: quota.resetsAt,
+                         recommendation: "Run fewer turns", detail: detail)
+}
+
+private func weeklyAdvice(for pace: Pace, quota: QuotaSample, now: Date) -> BudgetWarning? {
+    guard PaceAction.weekly(pace: pace, quota: quota, now: now) == .slowDown else { return nil }
+    let recommendation = pace.weeklyUsageReductionPercent.map {
+        "Reduce your weekly usage rate by about \(DashboardFormat.percent(Double($0)))."
+    } ?? "Reduce your weekly usage rate."
+    let deadline = pace.planEndsAt < quota.resetsAt ? "your reset target" : "the scheduled reset"
+    let forecast: String
+    if let date = pace.exhaustionDate, let day = Workday(rawValue: WorkClock.calendar.component(.weekday, from: date)) {
+        forecast = "At this pace, your weekly quota may run out \(day.title) at \(DashboardFormat.time(date))."
+    } else {
+        forecast = "At this pace, your weekly quota may run out by \(deadline)."
+    }
+    return BudgetWarning(scope: .weekly, reset: quota.resetsAt, recommendation: recommendation,
+                         detail: forecast, deadline: pace.planEndsAt)
 }
 
 func dashboardData(
@@ -59,7 +93,15 @@ func dashboardData(
     let recommendation: String
     let detail: String
     let tone: RecommendationTone
-    var warning: BudgetWarning?
+    let sessionWarning: BudgetWarning?
+    let weeklyWarning: BudgetWarning?
+    if let quota, let pace {
+        sessionWarning = sessionAdvice(for: pace, quota: quota, action: guidance?.action)
+        weeklyWarning = weeklyAdvice(for: pace, quota: quota, now: now)
+    } else {
+        sessionWarning = nil
+        weeklyWarning = nil
+    }
 
     if let quota, quota.resetsAt <= now {
         (status, recommendation, detail, tone) = (
@@ -85,40 +127,20 @@ func dashboardData(
             "The latest account reading shows the weekly allowance at 100%.",
             .critical
         )
-    } else if let quota, let session = pace?.currentSession, guidance?.action == .pause {
-        (status, recommendation, detail, tone) = (
-            "Session budget used",
-            "Pause non-urgent turns until your next session",
-            "You’ve reached your session target.",
-            .critical
-        )
-        warning = BudgetWarning(scope: .session(session), reset: quota.resetsAt, recommendation: recommendation, detail: detail)
-    } else if let quota, let pace, (pace.projectedPercent ?? 0) >= 100 {
+    } else if let quota, let pace, let weeklyWarning, guidance?.action != .pause {
         let withinSession = pace.exhaustionDate.map { date in
             pace.currentSession.map { date <= $0.end } ?? false
         } ?? false
-        let deadline = hasManualDeadline ? "your reset target" : "reset"
-        let forecast = "At this pace, your weekly quota could run out before \(deadline)."
         (status, recommendation, detail, tone) = (
-            "Slow down",
-            "Use Codex for urgent work only",
-            sessionUsageDetail(pace) ?? forecast,
+            "Slow down this week", weeklyWarning.recommendation, weeklyWarning.detail,
             withinSession || quota.usedPercent >= 90 ? .critical : .caution
         )
-        warning = BudgetWarning(
-            scope: .weekly, reset: quota.resetsAt, recommendation: recommendation,
-            detail: detail, deadline: pace.planEndsAt
-        )
-    } else if let quota, let pace, let session = pace.currentSession, guidance?.action == .slowDown {
-        let forecast = (pace.sessionProjectedRoomToTarget ?? 0) < -0.75
-            ? "At this pace, you could reach your session target before the session ends." : nil
+    } else if let sessionWarning {
+        let paused = guidance?.action == .pause
         (status, recommendation, detail, tone) = (
-            "Slow down",
-            "Run fewer turns",
-            [sessionUsageDetail(pace), forecast].compactMap { $0 }.joined(separator: " "),
-            .caution
+            paused ? "Session budget used" : "Slow down this session",
+            sessionWarning.recommendation, sessionWarning.detail, paused ? .critical : .caution
         )
-        warning = BudgetWarning(scope: .session(session), reset: quota.resetsAt, recommendation: recommendation, detail: detail)
     } else if let pace, pace.remainingWorkHours == 0 {
         (status, recommendation, detail, tone) = (
             "Workweek complete",
@@ -153,6 +175,7 @@ func dashboardData(
         recommendationDetail: detail, recommendationTone: tone,
         recentActivity: activityText,
         source: telemetry?.source ?? "Connecting to Codex",
-        isRefreshing: isRefreshing, isDemo: isDemo, error: telemetry?.error, budgetWarning: warning
+        isRefreshing: isRefreshing, isDemo: isDemo, error: telemetry?.error,
+        sessionWarning: sessionWarning, weeklyWarning: weeklyWarning
     )
 }

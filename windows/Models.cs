@@ -146,10 +146,14 @@ internal sealed record BudgetWarning(string Key, string Title, string Recommenda
 internal sealed record DashboardData(
     QuotaSample? Quota, QuotaSample? ShortQuota, Pace? Pace, SessionGuidance? Guidance, string Status,
     string Recommendation, string RecommendationDetail, string RecentActivity, string Source, string? Error,
-    BudgetWarning? Warning)
+    BudgetWarning? SessionWarning, BudgetWarning? WeeklyWarning = null)
 {
     public SessionQuotaDelta? SessionDelta { get; init; }
     public bool ShowsRecommendation { get; init; }
+    public BudgetWarning? Warning => Guidance?.Action == SessionAction.Pause ? SessionWarning : WeeklyWarning ?? SessionWarning;
+
+    // The Weekly panel shows its own forecast, so only session advice goes below it.
+    public BudgetWarning? AdviceWarning(bool showWeekly) => showWeekly ? SessionWarning : WeeklyWarning ?? SessionWarning;
 }
 
 internal static class QuotaDisplay
@@ -180,11 +184,21 @@ internal static class QuotaDisplay
 
     public static string SessionComparison(double used, double target, bool showUsed, bool isStale)
     {
-        string kind = showUsed ? "used" : "left";
+        string label = showUsed ? "Weekly usage" : "Weekly quota left";
         string actual = OrientedPercent(used, showUsed);
         string sessionTarget = OrientedPercent(target, showUsed);
-        string reading = isStale ? "at last reading" : "now";
-        return $"Weekly {kind} {actual} {reading} · {sessionTarget} session target";
+        string reading = isStale ? " at last reading" : "";
+        return $"{label}{reading} {actual} · Target by session end {sessionTarget}";
+    }
+
+    public static string PlannedByNow(bool showUsed) => showUsed ? "Planned usage by now" : "Planned quota left by now";
+
+    public static string CurrentSessionReading(DateTimeOffset observedAt, DateTimeOffset now)
+    {
+        var local = WorkClock.Local(observedAt);
+        return WorkClock.Day(observedAt) == WorkClock.Day(now)
+            ? $"Current session · Last reading at {local:HH:mm}"
+            : $"Current session · Last reading {local:ddd, d MMM} at {local:HH:mm}";
     }
 
     public static string Percent(double? amount) =>

@@ -28,10 +28,12 @@ internal static class Planner
         }
 
         var guidance = pace is null || quota is null ? null : GuideSession(pace, quota, now);
-        var (status, recommendation, detail, warning, show) = Recommend(quota, pace, guidance, deadline, now);
+        var sessionWarning = SessionWarning(quota, pace, guidance);
+        var weeklyWarning = WeeklyWarning(quota, pace, now);
+        var (status, recommendation, detail, show) = Recommend(quota, pace, sessionWarning, weeklyWarning, deadline, now);
         return new DashboardData(
             quota, shortQuota, pace, guidance, status, recommendation, detail, ActivityCaption(activity, models),
-            telemetry?.Source ?? "Connecting to Codex", telemetry?.Error, warning)
+            telemetry?.Source ?? "Connecting to Codex", telemetry?.Error, sessionWarning, weeklyWarning)
         {
             SessionDelta = SessionQuotaDelta.Calculate(quota, pace, history, now),
             ShowsRecommendation = show
@@ -95,10 +97,12 @@ internal static class Planner
             $"At this pace, you could reach {target} in about {minutes} min.", deadline, session) with { Title = "Slow down on Codex" };
     }
 
-    public static string ActionLabel(SessionAction action) => action switch
+    public static string ActionLabel(SessionAction action, bool weeklyRisk) => action switch
     {
         SessionAction.Pause => "Pause",
+        SessionAction.SlowDown when weeklyRisk => "Slow down this session",
         SessionAction.SlowDown => "Slow down",
+        SessionAction.KeepPace when weeklyRisk => "On track this session",
         SessionAction.KeepPace => "Keep this pace",
         SessionAction.RoomToSpeedUp => "Room to speed up",
         SessionAction.CheckUsage => "Check usage",
@@ -194,19 +198,18 @@ internal static class Planner
             return new SessionGuidance(SessionAction.CheckUsage, null, false);
         }
 
-        bool weeklyExhausted = quota.UsedPercent >= 100;
-        bool weeklyRisk = weeklyExhausted || pace.ProjectedPercent is >= 100;
+        bool weeklyRisk = quota.UsedPercent >= 100 || pace.ProjectedPercent is >= 100;
         var status = pace.SessionStatus;
         SessionAction action;
-        if (weeklyExhausted || status == SessionPaceStatus.BudgetUsed)
+        if (quota.UsedPercent >= 100 || status == SessionPaceStatus.BudgetUsed)
         {
             action = SessionAction.Pause;
         }
-        else if (weeklyRisk || pace.SessionProjectedRoomToTarget is < -0.75 || status == SessionPaceStatus.OverPace)
+        else if (pace.SessionProjectedRoomToTarget is < -0.75 || status == SessionPaceStatus.OverPace)
         {
             action = SessionAction.SlowDown;
         }
-        else if (pace.SessionBudget is double budget && pace.SessionUsed is double used &&
+        else if (!weeklyRisk && pace.SessionBudget is double budget && pace.SessionUsed is double used &&
             pace.SessionTarget is double target && target - used >= Math.Max(0.5, budget * 0.10))
         {
             action = SessionAction.RoomToSpeedUp;
@@ -314,25 +317,60 @@ internal static class Planner
         return null;
     }
 
-    private static (string Status, string Recommendation, string Detail, BudgetWarning? Warning, bool Show) Recommend(
-        QuotaSample? quota, Pace? pace, SessionGuidance? guidance, DateTimeOffset? deadline, DateTimeOffset now)
+    private static BudgetWarning? SessionWarning(QuotaSample? quota, Pace? pace, SessionGuidance? guidance)
+    {
+        if (quota is null || quota.UsedPercent >= 100 || pace?.CurrentSession is not { } session) return null;
+        if (guidance?.Action == SessionAction.Pause)
+            return MakeWarning(quota, "Pause non-urgent turns until your next session",
+                "You’ve reached your session target.", session.End, session);
+        if (guidance?.Action != SessionAction.SlowDown) return null;
+
+        var forecast = pace.SessionProjectedRoomToTarget is < -0.75
+            ? "At this pace, you could reach your session target before the session ends." : null;
+        var detail = string.Join(" ", new[] { SessionUsageDetail(pace), forecast }.OfType<string>());
+        return MakeWarning(quota, "Run fewer turns", detail, session.End, session);
+    }
+
+    private static BudgetWarning? WeeklyWarning(QuotaSample? quota, Pace? pace, DateTimeOffset now)
+    {
+        if (quota is null || !HasFreshQuota(quota, now) || quota.UsedPercent >= 100
+            || pace?.ProjectedPercent is not double projected || projected < 100) return null;
+
+        // Only future usage can be reduced. Round up so the recommended cut covers the excess.
+        var recommendation = "Reduce your weekly usage rate.";
+        if (pace.RecentRate is > 0 && pace.RemainingWorkHours > 0)
+        {
+            var reduction = 100 * (projected - 100) / (pace.RecentRate.Value * pace.RemainingWorkHours);
+            if (double.IsFinite(reduction) && reduction < 100)
+                recommendation = $"Reduce your weekly usage rate by about {QuotaDisplay.Percent(Math.Max(1, Math.Ceiling(reduction)))}.";
+        }
+        var deadline = pace.PlanEndsAt < quota.ResetsAt ? "your reset target" : "the scheduled reset";
+        var detail = pace.ExhaustionDate is { } exhaustion
+            ? $"At this pace, your weekly quota may run out {WorkClock.Local(exhaustion):dddd 'at' HH:mm}."
+            : $"At this pace, your weekly quota may run out by {deadline}.";
+        return MakeWarning(quota, recommendation, detail, pace.PlanEndsAt);
+    }
+
+    private static (string Status, string Recommendation, string Detail, bool Show) Recommend(
+        QuotaSample? quota, Pace? pace, BudgetWarning? sessionWarning, BudgetWarning? weeklyWarning,
+        DateTimeOffset? deadline, DateTimeOffset now)
     {
         if (quota is null)
         {
             return ("Waiting for quota", "Waiting for Codex usage",
-                "Once Codex reports your weekly allowance, your schedule and pace will appear here.", null, false);
+                "Once Codex reports your weekly allowance, your schedule and pace will appear here.", false);
         }
 
         if (quota.ResetsAt <= now)
         {
             return ("Waiting for reset data", "Refresh after the reset",
-                "The last confirmed weekly reading belongs to the previous window.", null, false);
+                "The last confirmed weekly reading belongs to the previous window.", false);
         }
 
         if (!HasFreshQuota(quota, now))
         {
             return ("Quota reading is stale", "Refresh to check your pace",
-                "Open or continue a Codex task as usual if a live account reading is unavailable.", null, false);
+                "Open or continue a Codex task as usual if a live account reading is unavailable.", false);
         }
 
         if (quota.UsedPercent >= 100)
@@ -340,51 +378,35 @@ internal static class Planner
             var reset = WorkClock.Local(deadline ?? quota.ResetsAt).ToString("ddd, d MMM HH:mm", CultureInfo.CurrentCulture);
             var recommendation = deadline.HasValue ? $"Manual reset target · {reset}" : $"Weekly quota resets {reset}";
             return ("Weekly limit reached", recommendation,
-                "The latest account reading shows the weekly allowance at 100%.", null, true);
+                "The latest account reading shows the weekly allowance at 100%.", true);
         }
 
-        if (pace?.CurrentSession is { } active && guidance?.Action == SessionAction.Pause)
-        {
-            const string recommendation = "Pause non-urgent turns until your next session";
-            const string detail = "You’ve reached your session target.";
-            return ("Session budget used", recommendation, detail,
-                MakeWarning(quota, recommendation, detail, active.End, active), true);
-        }
+        if (weeklyWarning is not null && pace?.SessionStatus != SessionPaceStatus.BudgetUsed)
+            return ("Slow down this week", weeklyWarning.Recommendation, weeklyWarning.Detail, true);
 
-        if (pace?.ProjectedPercent is >= 100)
+        if (sessionWarning is not null)
         {
-            const string recommendation = "Use Codex for urgent work only";
-            var when = deadline.HasValue ? "your reset target" : "reset";
-            var detail = SessionUsageDetail(pace) ?? $"At this pace, your weekly quota could run out before {when}.";
-            return ("Slow down", recommendation, detail, MakeWarning(quota, recommendation, detail, pace.PlanEndsAt), true);
-        }
-
-        if (pace?.CurrentSession is { } session && guidance?.Action == SessionAction.SlowDown)
-        {
-            const string recommendation = "Run fewer turns";
-            var forecast = pace.SessionProjectedRoomToTarget is < -0.75
-                ? "At this pace, you could reach your session target before the session ends." : null;
-            var detail = string.Join(" ", new[] { SessionUsageDetail(pace), forecast }.OfType<string>());
-            return ("Slow down", recommendation, detail, MakeWarning(quota, recommendation, detail, session.End, session), true);
+            return (pace?.SessionStatus == SessionPaceStatus.BudgetUsed ? "Session budget used" : "Slow down this session",
+                sessionWarning.Recommendation, sessionWarning.Detail, true);
         }
 
         if (pace?.RemainingWorkHours == 0)
         {
             return ("Workweek complete", deadline.HasValue
                     ? "No more work scheduled before your target" : "No scheduled work before reset",
-                "Any extra Codex activity will use the allowance shown above.", null, false);
+                "Any extra Codex activity will use the allowance shown above.", false);
         }
 
-        if (pace is not null && (pace.RecentRate is not null || guidance?.Action is SessionAction.KeepPace or SessionAction.RoomToSpeedUp))
+        if (pace?.RecentRate is not null)
         {
             bool ahead = quota.UsedPercent > pace.TargetPercent + 2;
             return (ahead ? "Pace is sustainable" : "On pace", "Keep this pace", ahead
                 ? "Usage is above the schedule target, and your recent pace fits the remaining allowance."
-                : "Usage fits your current pacing target.", null, true);
+                : "Usage fits your current pacing target.", true);
         }
 
         return ("Learning your pace", "Waiting for more usage readings",
-            "The schedule target updates throughout the day. Forecasts need at least 30 minutes of observed work time.", null, false);
+            "The schedule target updates throughout the day. Forecasts need at least 30 minutes of observed work time.", false);
     }
 
     private static string? SessionUsageDetail(Pace pace)
@@ -394,7 +416,7 @@ internal static class Planner
 
         var budget = pace.SessionBudget.Value;
         return $"{QuotaDisplay.Percent(used / budget * 100)} of your session budget used. " +
-            $"Target by now is {QuotaDisplay.Percent(target / budget * 100)}.";
+            $"Planned usage by now is {QuotaDisplay.Percent(target / budget * 100)}.";
     }
 
     private static BudgetWarning MakeWarning(

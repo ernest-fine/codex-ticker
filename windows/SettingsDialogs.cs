@@ -98,7 +98,7 @@ internal static class SettingsDialogs
             dayBar.Visibility = wholeWeek ? Visibility.Collapsed : Visibility.Visible;
             foreach (var (day, button) in dayButtons) button.IsChecked = day == draft.Day;
             SetMessage(offDay, !wholeWeek && !workdays.Contains(draft.Day)
-                ? $"{DayName(draft.Day)} is off in Work days." : null);
+                ? $"{DayName(draft.Day)} is excluded from your quota plan." : null);
             SetMessage(weekNote, wholeWeek
                 ? draft.Sessions.Count == 0 ? "Clears sessions for all days." : "Replaces schedules for all days."
                 : null);
@@ -226,8 +226,8 @@ internal static class SettingsDialogs
                 MinWidth = 0,
                 Padding = new Thickness(5, 8, 5, 8)
             };
-            AutomationProperties.SetName(button, workdays.Contains(day) ? name : $"{name}, off");
-            ToolTipService.SetToolTip(button, workdays.Contains(day) ? name : $"{name} is off in Work days");
+            AutomationProperties.SetName(button, workdays.Contains(day) ? name : $"{name}, excluded from your quota plan");
+            ToolTipService.SetToolTip(button, workdays.Contains(day) ? name : $"{name} is excluded from your quota plan.");
             button.Click += (_, _) =>
             {
                 draft.SelectDay(day);
