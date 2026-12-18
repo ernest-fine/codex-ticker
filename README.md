@@ -28,6 +28,7 @@ Keep Codex Ticker running for background updates and notifications. Ticker check
 - **Session advice** covers the current work session. **Weekly advice** forecasts how long your quota will last across the remaining work hours. You can be on track this session and still need to slow down later. The suggested reduction applies to your recent usage rate across the remaining hours.
 - Ticker can notify you once per target when recent usage puts it within 30 minutes.
 - Use **Set reset target** to plan for an earlier deadline. Your manual target appears first in **Weekly pacing details**, with the scheduled account reset below it. Clear the target to show only the scheduled reset. On macOS, the target also appears below the app title, and **⌘⇧R** opens the editor from either quota view. Ticker keeps your target across refreshes and restarts. If the scheduled reset comes first, Ticker uses it for pacing and keeps your target visible for the next window. Redeem the reset in Codex at the time you choose.
+- **Weekly pacing details** shows the available banked reset count and earliest known expiry when Codex reports them.
 
 Schedules and reset times use your computer’s local time zone. The app follows your computer’s light or dark appearance.
 

@@ -33,6 +33,7 @@ internal static class ScheduleChecks
             ("Fast support requires explicit model capabilities", RecommendationChecks.ReadsExplicitModelCapabilities),
             ("Refresh and restart preserve a future manual reset target", RetainsManualResetTargetAcrossRefresh),
             ("The weekly display prioritizes saved targets independently of pacing", DisplaysSavedResetTarget),
+            ("Banked reset summaries are separate from local quota history", BankedResetChecks.ReadsLiveSummary),
             ("Passed reset targets retire with their quota window", RetiresPassedManualResetTarget),
             ("Over-pace advice calls for fewer turns", RecommendationChecks.SlowsDownWithPacingAdvice),
             ("Weekly advice leaves a healthy session on track", RecommendationChecks.KeepsWeeklyRiskSeparate),

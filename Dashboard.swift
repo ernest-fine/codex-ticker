@@ -21,6 +21,7 @@ struct DashboardData {
     var error: String?
     var sessionWarning: BudgetWarning? = nil
     var weeklyWarning: BudgetWarning? = nil
+    var bankedResets: BankedResets? = nil
 
     var budgetWarning: BudgetWarning? {
         guidance?.action == .pause ? sessionWarning : weeklyWarning ?? sessionWarning
@@ -764,6 +765,7 @@ private struct WeeklyQuotaContent: View {
                 accountReset: quota.resetsAt,
                 manualTarget: manualResetTarget,
                 usesManualTarget: usesManualResetTarget,
+                bankedResets: data.bankedResets,
                 now: now
             )
 
@@ -806,12 +808,26 @@ private struct ResetTargetDetails: View {
     let accountReset: Date
     let manualTarget: Date?
     let usesManualTarget: Bool
+    let bankedResets: BankedResets?
     let now: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let reset = DashboardFormat.resetHeading(manualTarget: manualTarget, scheduledReset: accountReset) {
                 Metric(label: reset.label, value: reset.value)
+            }
+
+            if let bankedResets, bankedResets.isCurrent(at: now) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Banked resets available: \(bankedResets.availableCount)")
+                        .fontWeight(.medium)
+                    if let expiry = bankedResets.earliestExpiry {
+                        Text("Earliest known expiry: \(expiry.formatted(date: .abbreviated, time: .shortened))")
+                            .foregroundStyle(Graphite.muted)
+                    }
+                }
+                .font(.system(size: 16))
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             if let manualTarget {

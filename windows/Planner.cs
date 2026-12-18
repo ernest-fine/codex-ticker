@@ -36,7 +36,8 @@ internal static class Planner
             telemetry?.Source ?? "Connecting to Codex", telemetry?.Error, sessionWarning, weeklyWarning)
         {
             SessionDelta = SessionQuotaDelta.Calculate(quota, pace, history, now),
-            ShowsRecommendation = show
+            ShowsRecommendation = show,
+            BankedResets = telemetry?.BankedResets
         };
     }
 

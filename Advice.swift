@@ -176,6 +176,7 @@ func dashboardData(
         recentActivity: activityText,
         source: telemetry?.source ?? "Connecting to Codex",
         isRefreshing: isRefreshing, isDemo: isDemo, error: telemetry?.error,
-        sessionWarning: sessionWarning, weeklyWarning: weeklyWarning
+        sessionWarning: sessionWarning, weeklyWarning: weeklyWarning,
+        bankedResets: telemetry?.bankedResets
     )
 }
