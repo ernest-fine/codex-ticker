@@ -61,23 +61,22 @@ struct DashboardData {
 
 struct Dashboard: View {
     private enum Editor: String, Identifiable {
-        case sessions, workdays, resetTarget
+        case sessions, resetTarget
 
         var id: String { rawValue }
     }
 
     let data: DashboardData
-    @Binding var schedule: WorkSchedule
+    let schedule: WorkSchedule
     @Binding var sessionTemplates: [SavedSessionTemplate]
     let workdays: Set<Workday>
-    let changeWorkdays: (Set<Workday>) -> Void
+    let changeSchedule: (WorkSchedule, Set<Workday>) -> Void
     let manualResetTarget: Date?
     let changeResetTarget: (Date?) -> Bool
     let refresh: () -> Void
     @Binding var targetDisplay: WeeklyTargetDisplay
     @Binding var heroFocus: HeroFocus
     @StateObject private var sessionsDraft = ScheduleDraft()
-    @StateObject private var workdaysDraft = WorkdaysDraft()
     @StateObject private var resetTargetDraft = ResetTargetDraft()
     @ViewState private var activeEditor: Editor?
 
@@ -129,13 +128,8 @@ struct Dashboard: View {
         switch editor {
         case .sessions:
             ScheduleEditor(draft: sessionsDraft, sessionTemplates: $sessionTemplates,
-                           workdays: workdays, cancel: { activeEditor = nil }) {
-                schedule = $0
-                activeEditor = nil
-            }
-        case .workdays:
-            WorkdaysEditor(draft: workdaysDraft, cancel: { activeEditor = nil }) {
-                changeWorkdays($0)
+                           cancel: { activeEditor = nil }) {
+                changeSchedule($0, sessionsDraft.workdays)
                 activeEditor = nil
             }
         case .resetTarget:
@@ -150,8 +144,6 @@ struct Dashboard: View {
         switch editor {
         case .sessions:
             sessionsDraft.begin(schedule, workdays: workdays)
-        case .workdays:
-            workdaysDraft.days = workdays
         case .resetTarget:
             guard let quota = data.quota else { return }
             let now = data.isDemo ? quota.observedAt : Date.now
@@ -273,13 +265,9 @@ struct Dashboard: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            Button("Edit sessions", systemImage: "clock") { openEditor(.sessions) }
+            Button("Edit schedule", systemImage: "calendar") { openEditor(.sessions) }
                 .graphiteButton(.accented(Graphite.sessionsAccent))
-                .help("Set work sessions for each day of the week")
-
-            Button("Work days", systemImage: "calendar") { openEditor(.workdays) }
-                .graphiteButton(.accented(Graphite.workdaysAccent))
-                .help("Choose your recurring work days")
+                .help("Edit recurring workdays, session hours and days off")
 
             resetTargetButton
 
@@ -555,89 +543,6 @@ private struct QuotaUsageBar: View {
             .frame(height: thickness + 8)
         }
         .frame(height: thickness + 8)
-    }
-}
-
-private final class WorkdaysDraft: ObservableObject {
-    @Published var days: Set<Workday> = Workday.standard
-}
-
-private struct WorkdaysEditor: View {
-    @ObservedObject var draft: WorkdaysDraft
-    let cancel: () -> Void
-    let save: (Set<Workday>) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Work days")
-                    .font(.system(size: 21, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text("Choose which days count toward your quota plan.")
-                    .font(.system(size: 15))
-                    .foregroundStyle(Graphite.muted)
-            }
-
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
-                ForEach(Workday.allCases, id: \.self) { day in
-                    dayButton(day)
-                }
-            }
-
-            HStack(spacing: 8) {
-                Spacer()
-                Button("Cancel", action: cancel)
-                    .graphiteButton(.quiet)
-                    .keyboardShortcut(.cancelAction)
-                Button("Save work days") { save(draft.days) }
-                    .graphiteButton(.primary)
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-    }
-
-    private func dayButton(_ day: Workday) -> some View {
-        let selected = draft.days.contains(day)
-        return Button {
-            if selected {
-                draft.days.remove(day)
-            } else {
-                draft.days.insert(day)
-            }
-        } label: {
-            HStack {
-                Text(day.title)
-                Spacer(minLength: 6)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(Graphite.onPace)
-                        .accessibilityHidden(true)
-                }
-            }
-        }
-        .buttonStyle(WorkdayTileStyle(selected: selected))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private struct WorkdayTileStyle: ButtonStyle {
-    let selected: Bool
-    @Environment(\.isFocused) private var isFocused
-
-    func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8)
-        configuration.label
-            .font(.system(size: 15, weight: selected ? .semibold : .regular))
-            .foregroundStyle(Graphite.ink)
-            .padding(.horizontal, 10)
-            .frame(minHeight: 40)
-            .background(selected || configuration.isPressed ? Graphite.selection : Graphite.hero, in: shape)
-            .overlay {
-                shape.strokeBorder(Graphite.line)
-                    .allowsHitTesting(false)
-            }
-            .graphiteFocusRing(isFocused, shape: shape)
-            .contentShape(.rect)
     }
 }
 

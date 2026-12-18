@@ -18,14 +18,7 @@ final class TrackerStore: ObservableObject {
     }
     @Published private(set) var notificationTestStatus: String?
     @Published private(set) var workdays: Set<Workday> = Workday.standard
-    @Published var schedule: WorkSchedule {
-        didSet {
-            if demo == nil, let encoded = try? JSONEncoder().encode(schedule) {
-                defaults.set(encoded, forKey: "workSchedule")
-            }
-            updateDashboard(reloadWidget: true)
-        }
-    }
+    @Published private(set) var schedule: WorkSchedule
     @Published var sessionTemplates: [SavedSessionTemplate] = [] {
         didSet {
             if demo == nil, let encoded = try? JSONEncoder().encode(sessionTemplates) {
@@ -104,11 +97,14 @@ final class TrackerStore: ObservableObject {
         loadTelemetry(force: true)
     }
 
-    func changeWorkdays(_ days: Set<Workday>) {
-        guard days != workdays else { return }
+    func changeSchedule(_ updated: WorkSchedule, workdays days: Set<Workday>) {
+        guard updated.isValid, updated != schedule || days != workdays else { return }
+        schedule = updated
         workdays = days
-        if demo == nil, let encoded = try? JSONEncoder().encode(Workday.allCases.filter(days.contains)) {
-            defaults.set(encoded, forKey: "workdays")
+        if demo == nil {
+            let encoder = JSONEncoder()
+            defaults.set(try? encoder.encode(updated), forKey: "workSchedule")
+            defaults.set(try? encoder.encode(Workday.allCases.filter(days.contains)), forKey: "workdays")
         }
         let now = currentTime
         updateDashboard(now: now, reloadWidget: true)
@@ -289,8 +285,8 @@ struct CodexTickerApp: App {
         )
         Window("Codex Ticker", id: "dashboard") {
             Dashboard(
-                data: store.data, schedule: $store.schedule, sessionTemplates: $store.sessionTemplates,
-                workdays: store.workdays, changeWorkdays: store.changeWorkdays,
+                data: store.data, schedule: store.schedule, sessionTemplates: $store.sessionTemplates,
+                workdays: store.workdays, changeSchedule: store.changeSchedule,
                 manualResetTarget: store.manualResetTargetDate, changeResetTarget: store.changeResetTarget,
                 refresh: store.refresh, targetDisplay: $store.targetDisplay, heroFocus: $store.heroFocus
             )

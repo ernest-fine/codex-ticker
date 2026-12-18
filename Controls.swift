@@ -18,7 +18,6 @@ enum Graphite {
     static let caution = adaptive(0x946217, 0xe2ba73)
     static let risk = adaptive(0xa93846, 0xefa5a9)
     static let sessionsAccent = adaptive(0x255889, 0xa3c9ed)
-    static let workdaysAccent = adaptive(0x216644, 0x9cdab2)
     static let resetTargetAccent = adaptive(0x6c418e, 0xd9b4f2)
     static let field = adaptive(0xf2f4f0, 0x292f2a)
     static let primary = adaptive(0x263b2d, 0xd7eadb)
