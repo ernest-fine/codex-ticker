@@ -11,6 +11,8 @@ final class ScheduleDraft: ObservableObject {
         case week
     }
 
+    @Published var workdays = Workday.standard
+    @Published var daysOff: Set<DateComponents> = []
     @Published var day: Workday = .monday
     @Published private(set) var applyScope: ApplyScope = .editedDays
     @Published private var editedSchedule: WorkSchedule = .standard
@@ -21,10 +23,14 @@ final class ScheduleDraft: ObservableObject {
     var canAddSession: Bool { nextTimeSlot != nil }
 
     var scheduleToSave: WorkSchedule {
-        applyScope == .entireWeek ? WorkSchedule(sessions: sessions) : editedSchedule
+        var result = applyScope == .entireWeek ? WorkSchedule(sessions: sessions) : editedSchedule
+        result.daysOff = daysOff
+        return result
     }
 
     func begin(_ schedule: WorkSchedule, workdays: Set<Workday>) {
+        self.workdays = workdays
+        daysOff = schedule.daysOff
         editedSchedule = schedule
         sharedSessions = nil
         applyScope = .editedDays
@@ -101,7 +107,6 @@ final class ScheduleDraft: ObservableObject {
 struct ScheduleEditor: View {
     @ObservedObject var draft: ScheduleDraft
     @Binding var sessionTemplates: [SavedSessionTemplate]
-    let workdays: Set<Workday>
     let cancel: () -> Void
     let save: (WorkSchedule) -> Void
     @FocusState private var focusedName: UUID?
@@ -110,16 +115,32 @@ struct ScheduleEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Edit sessions")
-                .font(.system(size: 16, weight: .semibold))
+            Text("Edit schedule")
+                .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
 
+            Text("Regular workdays").font(.headline)
+            HStack(spacing: 4) {
+                ForEach(Workday.allCases, id: \.self) { day in
+                    Toggle(String(day.title.prefix(3)), isOn: Binding(
+                        get: { draft.workdays.contains(day) },
+                        set: { enabled in
+                            if enabled { draft.workdays.insert(day) }
+                            else { draft.workdays.remove(day) }
+                        }
+                    ))
+                    .toggleStyle(WorkdayCheckboxStyle())
+                    .accessibilityLabel(day.title)
+                }
+            }
+            DaysOffEditor(daysOff: $draft.daysOff)
+            Divider()
             scopeControls
 
             if draft.applyScope == .editedDays {
                 dayBar
-                if !workdays.contains(draft.day) {
-                    Text("\(draft.day.title) is off in Work days.")
+                if !draft.workdays.contains(draft.day) {
+                    Text("\(draft.day.title) is excluded from your quota plan.")
                         .font(.caption)
                         .foregroundStyle(Graphite.muted)
                 }
@@ -140,7 +161,7 @@ struct ScheduleEditor: View {
                                 fieldsHeight = height
                             }
                     }
-                    .frame(height: min(256, fieldsHeight ?? 256))
+                    .frame(height: min(168, fieldsHeight ?? 168))
                     .scrollBounceBehavior(.basedOnSize)
                     .onChange(of: addedSession, initial: true) { _, added in
                         guard let added else { return }
@@ -177,10 +198,7 @@ struct ScheduleEditor: View {
 
             let scheduleToSave = draft.scheduleToSave
             if !scheduleToSave.isValid {
-                Text(validationMessage(for: scheduleToSave))
-                    .font(.callout)
-                    .foregroundStyle(Graphite.risk)
-                    .fixedSize(horizontal: false, vertical: true)
+                ValidationMessage(message: validationMessage(for: scheduleToSave))
             }
 
             Divider()
@@ -199,6 +217,8 @@ struct ScheduleEditor: View {
 
     private var scopeControls: some View {
         HStack(spacing: 10) {
+            Text("Work sessions").font(.headline)
+            Spacer()
             Text("Apply to")
                 .font(.caption)
                 .foregroundStyle(Graphite.muted)
@@ -221,7 +241,7 @@ struct ScheduleEditor: View {
         HStack(spacing: 4) {
             ForEach(Workday.allCases, id: \.self) { day in
                 let selected = draft.day == day
-                let isWorkday = workdays.contains(day)
+                let isWorkday = draft.workdays.contains(day)
                 Button {
                     focusedName = nil
                     draft.day = day
@@ -230,12 +250,15 @@ struct ScheduleEditor: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(ScheduleDayButtonStyle(selected: selected, isWorkday: isWorkday))
-                .accessibilityLabel(isWorkday ? day.title : "\(day.title), off")
+                .accessibilityLabel(isWorkday ? day.title : "\(day.title), excluded from your quota plan")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .padding(3)
+        .background(Graphite.field, in: RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Graphite.line).allowsHitTesting(false) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Day")
+        .accessibilityLabel("Session weekday")
     }
 
     private func sessionFields(in list: ScheduleDraft.SessionList) -> some View {
@@ -298,6 +321,227 @@ struct ScheduleEditor: View {
     }
 }
 
+private struct DaysOffEditor: View {
+    @Binding var daysOff: Set<DateComponents>
+    @ViewState private var showingCalendar = false
+
+
+    var body: some View {
+        let calendar = WorkClock.calendar
+        let today = calendar.startOfDay(for: .now)
+        // Past dates still affect pacing within the current quota window.
+        let visibleRows = 2
+        let upcoming = daysOff.compactMap { calendar.date(from: $0) }.filter { $0 >= today }.sorted()
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(upcoming.count > visibleRows ? "Days off (\(upcoming.count))" : "Days off")
+                    .font(.headline)
+                Text("Skip a date without changing your weekly schedule.")
+                    .font(.caption)
+                    .foregroundStyle(Graphite.muted)
+            }
+            Spacer()
+            Button {
+                showingCalendar = true
+            } label: {
+                Label("Add day off…", systemImage: "plus")
+            }
+            .graphiteButton(.secondary)
+            .popover(isPresented: $showingCalendar, arrowEdge: .top) {
+                DayOffPicker(daysOff: $daysOff, today: today, close: { showingCalendar = false })
+            }
+        }
+        if !upcoming.isEmpty {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(upcoming, id: \.self) { date in
+                        let label = date.formatted(.dateTime.weekday(.wide).day().month().year())
+                        HStack {
+                            Label(label, systemImage: "calendar")
+                                .font(.callout.weight(.medium))
+                            Spacer()
+                            Button {
+                                daysOff.remove(WorkClock.localDay(date))
+                            } label: {
+                                Image(systemName: "trash").font(.caption)
+                            }
+                            .graphiteButton(.danger)
+                            .accessibilityLabel("Remove day off on \(label)")
+                        }
+                        .padding(.leading, 4)
+                    }
+                }
+            }
+            .frame(height: CGFloat(min(visibleRows, upcoming.count)) * Graphite.controlHeight)
+        }
+    }
+}
+
+private extension View {
+    func schedulePopover() -> some View {
+        padding(14)
+            .frame(width: 285)
+            .background(Graphite.panel)
+            .foregroundStyle(Graphite.ink)
+    }
+}
+
+struct ScheduleMonth {
+    let start: Date
+    let weekdays: [String]
+    let cells: [Date?]
+
+    init(containing date: Date, calendar: Calendar) {
+        let first = calendar.dateInterval(of: .month, for: date)!.start
+        start = first
+        let symbols = calendar.shortStandaloneWeekdaySymbols
+        weekdays = (0..<7).map { symbols[(calendar.firstWeekday - 1 + $0) % 7] }
+        let offset = (calendar.component(.weekday, from: first) - calendar.firstWeekday + 7) % 7
+        let count = calendar.range(of: .day, in: .month, for: first)!.count
+        cells = (0..<42).map { index in
+            let delta = index - offset
+            guard (0..<count).contains(delta) else { return nil }
+            return calendar.date(byAdding: .day, value: delta, to: first)
+        }
+    }
+}
+
+private struct DayOffPicker: View {
+    @Binding var daysOff: Set<DateComponents>
+    let today: Date
+    let close: () -> Void
+    @ViewState private var visibleDate: Date?
+    @ViewState private var selection: Date?
+    @FocusState private var focusedDay: Date?
+    @Environment(\.layoutDirection) private var direction
+
+    private var calendar: Calendar {
+        var calendar = WorkClock.calendar
+        calendar.locale = .autoupdatingCurrent
+        calendar.firstWeekday = Calendar.autoupdatingCurrent.firstWeekday
+        return calendar
+    }
+
+    var body: some View {
+        let month = ScheduleMonth(containing: visibleDate ?? today, calendar: calendar)
+        let selected = selection ?? today
+        let day = WorkClock.localDay(selected)
+        let duplicate = daysOff.contains(day)
+        let inMonth = calendar.isDate(selected, equalTo: month.start, toGranularity: .month)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 0) {
+                Text(month.start.formatted(.dateTime.month(.wide).year()))
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                monthButton(-1, from: month.start)
+                Button("Today") { select(today) }
+                    .graphiteButton(.quiet)
+                monthButton(1, from: month.start)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 3) {
+                ForEach(0..<7, id: \.self) { index in
+                    Text(month.weekdays[index])
+                        .font(.caption)
+                        .foregroundStyle(Graphite.muted)
+                        .accessibilityHidden(true)
+                }
+                ForEach(month.cells.indices, id: \.self) { index in
+                    if let date = month.cells[index] {
+                        Button(String(calendar.component(.day, from: date))) { select(date) }
+                            .buttonStyle(CalendarDayStyle(selected: date == selected, today: date == today))
+                            .disabled(date < today)
+                            .focused($focusedDay, equals: date)
+                            .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).day().month().year()))
+                            .accessibilityAddTraits(date == selected ? .isSelected : [])
+                    } else {
+                        Color.clear.frame(height: 28).accessibilityHidden(true)
+                    }
+                }
+            }
+            .onMoveCommand(perform: move)
+            Divider()
+            Text(!inMonth ? "Choose a date." : duplicate ? "This date is already a day off." :
+                    selected.formatted(.dateTime.weekday(.wide).day().month().year()))
+                .font(.callout)
+                .foregroundStyle(Graphite.muted)
+                .frame(maxWidth: .infinity)
+            HStack {
+                Spacer()
+                Button("Cancel", action: close)
+                    .graphiteButton(.quiet)
+                    .keyboardShortcut(.cancelAction)
+                Button("Add day off") {
+                    daysOff.insert(day)
+                    close()
+                }
+                .graphiteButton(.primary)
+                .disabled(duplicate || !inMonth)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .schedulePopover()
+    }
+
+    private func monthButton(_ delta: Int, from start: Date) -> some View {
+        let next = calendar.date(byAdding: .month, value: delta, to: start)
+        let label = delta < 0 ? "Previous month" : "Next month"
+        return Button {
+            visibleDate = next
+        } label: {
+            Image(systemName: delta < 0 ? "chevron.backward" : "chevron.forward")
+        }
+        .graphiteButton(.quiet)
+        .accessibilityLabel(label)
+        .help(label)
+        .disabled(next == nil || (delta < 0 && start <= today))
+    }
+
+    private func select(_ date: Date) {
+        visibleDate = date
+        selection = date
+    }
+
+    private func move(_ command: MoveCommandDirection) {
+        guard let focusedDay else { return }
+        let delta: Int
+        switch command {
+        case .left: delta = direction == .rightToLeft ? 1 : -1
+        case .right: delta = direction == .rightToLeft ? -1 : 1
+        case .up: delta = -7
+        case .down: delta = 7
+        default: return
+        }
+        guard let next = calendar.date(byAdding: .day, value: delta, to: focusedDay), next >= today else { return }
+        select(next)
+        self.focusedDay = next
+    }
+}
+
+private struct CalendarDayStyle: ButtonStyle {
+    let selected: Bool
+    let today: Bool
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.isFocused) private var focused
+    @ViewState private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
+        let highlighted = enabled && (hovered || configuration.isPressed)
+        return configuration.label
+            .font(.callout.weight(selected || today ? .semibold : .regular))
+            .monospacedDigit()
+            .foregroundStyle(selected ? Graphite.primaryInk : Graphite.ink)
+            .frame(maxWidth: .infinity, minHeight: 28)
+            .background(selected ? Graphite.primary : highlighted ? Graphite.selection : .clear, in: shape)
+            .overlay { if today && !selected { shape.strokeBorder(Graphite.onPace) } }
+            .opacity(enabled ? 1 : 0.35)
+            .graphiteFocusRing(focused, shape: shape)
+            .contentShape(.rect)
+            .onHover { hovered = $0 }
+    }
+}
+
 private struct SessionTemplateControls: View {
     @Binding var templates: [SavedSessionTemplate]
     let sessions: [SessionTemplate]
@@ -340,11 +584,7 @@ private struct SessionTemplateControls: View {
                 .graphiteField()
                 .focused($nameFocused)
                 .onSubmit(saveTemplate)
-            if nameExists {
-                Text("A template with this name already exists.")
-                    .font(.caption)
-                    .foregroundStyle(Graphite.risk)
-            }
+            ValidationMessage(message: nameExists ? "This template name is already in use." : nil)
             HStack {
                 Spacer()
                 Button("Cancel") { isNaming = false }
@@ -354,10 +594,7 @@ private struct SessionTemplateControls: View {
                     .disabled(nameExists || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(14)
-        .frame(width: 285)
-        .background(Graphite.panel)
-        .foregroundStyle(Graphite.ink)
+        .schedulePopover()
         .onAppear { nameFocused = true }
     }
 
@@ -368,22 +605,55 @@ private struct SessionTemplateControls: View {
     }
 }
 
+private struct WorkdayCheckboxStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(configuration.isOn ? Graphite.onPace : Graphite.muted)
+                    .accessibilityHidden(true)
+                configuration.label
+            }
+        }
+        .buttonStyle(WorkdayTileStyle(selected: configuration.isOn))
+    }
+}
+
+private struct WorkdayTileStyle: ButtonStyle {
+    let selected: Bool
+    @Environment(\.isFocused) private var isFocused
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8)
+        configuration.label
+            .font(.callout.weight(selected ? .semibold : .regular))
+            .foregroundStyle(Graphite.ink)
+            .frame(maxWidth: .infinity, minHeight: Graphite.controlHeight)
+            .background(selected || configuration.isPressed ? Graphite.selection : Graphite.hero, in: shape)
+            .overlay {
+                shape.strokeBorder(Graphite.line)
+                    .allowsHitTesting(false)
+            }
+            .graphiteFocusRing(isFocused, shape: shape)
+            .contentShape(.rect)
+    }
+}
+
 private struct ScheduleDayButtonStyle: ButtonStyle {
     let selected: Bool
     let isWorkday: Bool
     @Environment(\.isFocused) private var isFocused
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7)
         configuration.label
-            .font(.caption.weight(selected ? .semibold : .regular))
-            .foregroundStyle(isWorkday || selected ? Graphite.ink : Graphite.muted)
-            .frame(height: 33)
-            .background(selected || configuration.isPressed ? Graphite.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(isFocused ? Graphite.focus : selected ? Graphite.line : .clear)
-                    .allowsHitTesting(false)
-            }
+            .font(.callout.weight(selected ? .semibold : .regular))
+            .foregroundStyle(selected ? Graphite.primaryInk : isWorkday ? Graphite.ink : Graphite.muted)
+            .frame(minHeight: 26)
+            .background(selected ? Graphite.primary : configuration.isPressed ? Graphite.selection : .clear, in: shape)
+            .graphiteFocusRing(isFocused, shape: shape)
             .contentShape(Rectangle())
     }
 }

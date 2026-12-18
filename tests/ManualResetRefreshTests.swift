@@ -37,11 +37,22 @@ struct ManualResetRefreshTests {
 
         switch args[1] {
         case "save":
+            guard store.heroFocus == .session, store.targetDisplay == .left else {
+                throw Failure("A new profile should default to Session and Left.")
+            }
             try await refresh(store, fixture: fixture, observed: now, reset: original)
+            store.heroFocus = .weekly
+            store.targetDisplay = .used
+            guard let selected = store.widgetSnapshot(at: Date()), selected.focus == .weekly,
+                  selected.primary?.displayedAmount == 0.12 else {
+                throw Failure("The widget did not follow the dashboard before the next refresh.")
+            }
+            try checkResetHeading(store, label: "Scheduled reset", date: original)
             guard store.changeResetTarget(target), store.data.pace?.planEndsAt == target,
                   store.data.usesManualResetTarget else {
                 throw Failure("Could not set the manual target on the initial quota.")
             }
+            try checkResetHeading(store, label: "Manual reset target", date: target)
             try await refresh(store, fixture: fixture, observed: now.addingTimeInterval(1), reset: next)
             guard store.manualResetTargetDate == target, store.data.pace?.planEndsAt == target,
                   store.data.usesManualResetTarget else {
@@ -52,22 +63,30 @@ struct ManualResetRefreshTests {
                   !store.data.usesManualResetTarget else {
                 throw Failure("An earlier account reset should suspend pacing to the target and keep it visible.")
             }
+            try checkResetHeading(store, label: "Manual reset target", date: target)
             try await refresh(store, fixture: fixture, observed: now.addingTimeInterval(3), reset: target)
             guard store.manualResetTargetDate == target, store.data.pace?.planEndsAt == target,
                   !store.data.usesManualResetTarget else {
                 throw Failure("A saved target equal to the account reset should stay visible and inactive.")
             }
+            try checkResetHeading(store, label: "Manual reset target", date: target)
             guard UserDefaults.standard.data(forKey: "manualResetTarget") != nil else {
                 throw Failure("An earlier account reset erased the saved target.")
             }
             guard UserDefaults.standard.synchronize() else { throw Failure("Could not flush the test preferences.") }
         case "relaunch":
             try await refresh(store, fixture: fixture, observed: now.addingTimeInterval(4), reset: next)
+            guard store.heroFocus == .weekly, store.targetDisplay == .used,
+                  store.widgetSnapshot(at: Date())?.primary?.displayedAmount == 0.12 else {
+                throw Failure("The dashboard or widget lost the selected view across relaunch.")
+            }
             guard store.manualResetTargetDate == target, store.data.pace?.planEndsAt == target,
                   store.data.usesManualResetTarget else {
                 throw Failure("Relaunch did not restore the saved target when it became usable again.")
             }
+            try checkResetHeading(store, label: "Manual reset target", date: target)
             guard store.changeResetTarget(nil) else { throw Failure("Could not clear the target.") }
+            try checkResetHeading(store, label: "Scheduled reset", date: next)
             try await refresh(store, fixture: fixture, observed: now.addingTimeInterval(5), reset: next)
             guard store.manualResetTargetDate == nil, store.data.pace?.planEndsAt == next,
                   !store.data.usesManualResetTarget,
@@ -75,6 +94,7 @@ struct ManualResetRefreshTests {
                   UserDefaults.standard.synchronize() else {
                 throw Failure("The cleared target returned after refresh.")
             }
+            try checkResetHeading(store, label: "Scheduled reset", date: next)
         case "after-clear":
             try await refresh(store, fixture: fixture, observed: now.addingTimeInterval(6), reset: next)
             guard store.manualResetTargetDate == nil, store.data.pace?.planEndsAt == next,
@@ -83,6 +103,14 @@ struct ManualResetRefreshTests {
             }
         default:
             throw Failure("Unknown test phase.")
+        }
+    }
+
+    static func checkResetHeading(_ store: TrackerStore, label: String, date: Date) throws {
+        let heading = DashboardFormat.resetHeading(manualTarget: store.manualResetTargetDate,
+                                                   scheduledReset: store.data.quota?.resetsAt)
+        guard heading?.label == label, heading?.value == DashboardFormat.dateTime(date) else {
+            throw Failure("The dashboard header did not show \(label.lowercased()) at \(DashboardFormat.dateTime(date)).")
         }
     }
 

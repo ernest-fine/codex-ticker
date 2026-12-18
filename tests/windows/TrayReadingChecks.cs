@@ -18,10 +18,11 @@ internal static class TrayReadingChecks
         Equal(TrayQuotaTone.OverTarget, used.Tone);
         Contains(used.Tooltip, "Weekly quota");
         Contains(used.Tooltip, "39% used");
-        Contains(used.Tooltip, "Target 31% used by now");
+        Contains(used.Tooltip, "Planned usage by now 31%");
 
         var left = TrayQuotaReading.Make(data, Now, showWeekly: true, showUsed: false);
         Equal("61% / 69% left", left.Caption);
+        Contains(left.Tooltip, "Planned quota left by now 69%");
         Near(0.61, left.Amount);
         Near(0.69, left.Marker);
         Equal(used.Tone, left.Tone);
@@ -36,7 +37,7 @@ internal static class TrayReadingChecks
         Near(0.4, used.Amount);
         Near(0.3, used.Marker);
         Contains(used.Tooltip, "Afternoon");
-        Contains(used.Tooltip, "Target 30% used by now");
+        Contains(used.Tooltip, "Planned usage by now 30%");
 
         var left = TrayQuotaReading.Make(data, Now, showWeekly: false, showUsed: false);
         Equal("60% / 70% left", left.Caption);
@@ -138,7 +139,7 @@ internal static class TrayReadingChecks
             new SessionTemplate(Guid.NewGuid(), "Afternoon", 840, 1080));
         var pace = new Pace(
             PlanEndsAt: Reset, Sessions: [session], CurrentSession: session, TargetPercent: 31,
-            RemainingWorkHours: 20, SafeRate: null, RecentRate: null, ProjectedPercent: null,
+            RemainingWorkHours: 20, RecentRate: null, ProjectedPercent: null,
             ExhaustionDate: null, SessionRoomToTarget: 6, SessionProjectedRoomToTarget: null,
             SessionBudget: 10, SessionTarget: 3, SessionUsed: 4, SessionStartInferred: false,
             PartialSince: null, SessionStatus: SessionPaceStatus.OverPace);

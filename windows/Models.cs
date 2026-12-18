@@ -113,7 +113,7 @@ internal sealed record Preferences
 
 internal enum SessionAction { CheckUsage, AwaitingReadings, Pause, SlowDown, KeepPace, RoomToSpeedUp }
 internal enum SessionPaceStatus { AwaitingReadings, OnTrack, OverPace, BudgetUsed }
-internal sealed record SessionGuidance(SessionAction Action, double? SafeSessionPercentPerHour, bool WeeklyRisk);
+internal sealed record SessionGuidance(SessionAction Action, string? BudgetOutlook, bool WeeklyRisk);
 internal sealed record WorkSession(DateTimeOffset Start, DateTimeOffset End, double TargetPercent,
     double CumulativeTargetPercent, SessionTemplate Template)
 {
@@ -136,7 +136,7 @@ internal sealed record WorkSession(DateTimeOffset Start, DateTimeOffset End, dou
 
 internal sealed record Pace(
     DateTimeOffset PlanEndsAt, IReadOnlyList<WorkSession> Sessions,
-    WorkSession? CurrentSession, double TargetPercent, double RemainingWorkHours, double? SafeRate,
+    WorkSession? CurrentSession, double TargetPercent, double RemainingWorkHours,
     double? RecentRate, double? ProjectedPercent, DateTimeOffset? ExhaustionDate, double? SessionRoomToTarget,
     double? SessionProjectedRoomToTarget, double? SessionBudget, double? SessionTarget, double? SessionUsed,
     bool SessionStartInferred, DateTimeOffset? PartialSince, SessionPaceStatus? SessionStatus);
@@ -146,15 +146,30 @@ internal sealed record BudgetWarning(string Key, string Title, string Recommenda
 internal sealed record DashboardData(
     QuotaSample? Quota, QuotaSample? ShortQuota, Pace? Pace, SessionGuidance? Guidance, string Status,
     string Recommendation, string RecommendationDetail, string RecentActivity, string Source, string? Error,
-    BudgetWarning? Warning)
+    BudgetWarning? SessionWarning, BudgetWarning? WeeklyWarning = null)
 {
     public SessionQuotaDelta? SessionDelta { get; init; }
     public BankedResets? BankedResets { get; init; }
     public bool ShowsRecommendation { get; init; }
+    public BudgetWarning? Warning => Guidance?.Action == SessionAction.Pause ? SessionWarning : WeeklyWarning ?? SessionWarning;
+
+    // The Weekly panel shows its own forecast, so only session advice goes below it.
+    public BudgetWarning? AdviceWarning(bool showWeekly) => showWeekly ? SessionWarning : WeeklyWarning ?? SessionWarning;
 }
 
 internal static class QuotaDisplay
 {
+    public static (string Label, DateTimeOffset Date, string? Note) WeeklyReset(
+        ManualResetTarget? target, DateTimeOffset scheduledReset, DateTimeOffset now)
+    {
+        if (target is null) return ("Scheduled reset", scheduledReset, null);
+
+        var note = target.TargetAt <= now ? "Target passed. Pacing uses the scheduled account reset."
+            : target.ActiveDeadline(now, scheduledReset).HasValue ? "Pacing uses this target."
+            : "Target saved. Pacing uses the scheduled account reset.";
+        return ("Manual reset target", target.TargetAt, note);
+    }
+
     public static (double Fraction, string Percent)? SessionUsage(Pace pace)
     {
         if (pace.SessionBudget is not double budget || !double.IsFinite(budget) || budget <= 0
@@ -167,6 +182,25 @@ internal static class QuotaDisplay
     }
 
     public static string OrientedPercent(double used, bool showUsed) => Percent(showUsed ? used : Math.Max(0, 100 - used));
+
+    public static string SessionComparison(double used, double target, bool showUsed, bool isStale)
+    {
+        string label = showUsed ? "Weekly usage" : "Weekly quota left";
+        string actual = OrientedPercent(used, showUsed);
+        string sessionTarget = OrientedPercent(target, showUsed);
+        string reading = isStale ? " at last reading" : "";
+        return $"{label}{reading} {actual} · Target by session end {sessionTarget}";
+    }
+
+    public static string PlannedByNow(bool showUsed) => showUsed ? "Planned usage by now" : "Planned quota left by now";
+
+    public static string CurrentSessionReading(DateTimeOffset observedAt, DateTimeOffset now)
+    {
+        var local = WorkClock.Local(observedAt);
+        return WorkClock.Day(observedAt) == WorkClock.Day(now)
+            ? $"Current session · Last reading at {local:HH:mm}"
+            : $"Current session · Last reading {local:ddd, d MMM} at {local:HH:mm}";
+    }
 
     public static string Percent(double? amount) =>
         amount?.ToString("0.#", CultureInfo.CurrentCulture) is { } formatted ? formatted + "%" : "—";

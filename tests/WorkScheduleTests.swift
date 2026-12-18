@@ -5,6 +5,8 @@ import Foundation
 struct WorkScheduleTests {
     static func main() throws {
         try migratesSharedSessions()
+        laysOutCalendarMonths()
+        try skipsOnlyTheSelectedFriday()
         try keepsDayEditsIndependent()
         try keepsDayAndWeekDraftsSeparate()
         try restoresAndAppliesSessionTemplateSnapshots()
@@ -14,12 +16,13 @@ struct WorkScheduleTests {
         showsSignedSessionUsageWithoutAnOpeningReading()
         drawsCarryoverBeforeTheScheduledQuota()
         usesTheScheduleForTheTargetAndChecksStaleReadings()
+        roundsWeeklySlowdownWithoutOverstatingWholePercents()
         warnsWhenAPaceCanReachTheTargetSoon()
         warnsAtTheLimitAndSkipsStaleReadings()
         sessionChangeUsesTheLatestReadingWithinTheSession()
         sessionChangeSkipsMissingStaleAndResetReadings()
         try retainsManualResetTargetAcrossRefresh()
-        print("15 pacing and schedule tests passed")
+        print("18 pacing and schedule tests passed")
     }
 
     static func retainsManualResetTargetAcrossRefresh() throws {
@@ -49,6 +52,57 @@ struct WorkScheduleTests {
         let next = QuotaSample(observedAt: nextStart, resetsAt: nextStart.addingTimeInterval(7 * 86_400),
                                windowMinutes: 10080, usedPercent: 0)
         precondition(restored.hasExpired(for: next, now: nextStart))
+    }
+
+    static func laysOutCalendarMonths() {
+        var calendar = WorkClock.calendar
+        func month(_ year: Int, _ month: Int) -> ScheduleMonth {
+            let date = calendar.date(from: DateComponents(year: year, month: month, day: 15))!
+            return ScheduleMonth(containing: date, calendar: calendar)
+        }
+
+        calendar.firstWeekday = 1
+        let december = month(2026, 12)
+        precondition(december.weekdays.first == calendar.shortStandaloneWeekdaySymbols[0])
+        precondition(december.cells[26].map(WorkClock.localDay) == DateComponents(year: 2026, month: 12, day: 25))
+        let january = calendar.date(byAdding: .month, value: 1, to: december.start)
+        precondition(january == month(2027, 1).start)
+
+        calendar.firstWeekday = 2
+        precondition(month(2026, 12).cells[25] == december.cells[26])
+        precondition(month(2028, 2).cells.compactMap { $0 }.count == 29)
+        precondition(month(2027, 2).cells.compactMap { $0 }.count == 28)
+        let august = month(2026, 8)
+        precondition(august.cells[35].map(WorkClock.localDay) == DateComponents(year: 2026, month: 8, day: 31))
+    }
+
+    static func skipsOnlyTheSelectedFriday() throws {
+        let calendar = WorkClock.calendar
+        func friday(_ day: Int, _ hour: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
+        }
+        let now = friday(18, 15)
+        let quota = QuotaSample(observedAt: now, resetsAt: friday(25, 12), windowMinutes: 10080, usedPercent: 20)
+        func plan(_ schedule: WorkSchedule) -> [WorkSession] {
+            calculatePace(quota: quota, history: [], now: now, schedule: schedule, workdays: [.friday]).sessions
+        }
+        let original = WorkSchedule(sessions: [session("Day", 540, 900)])
+        precondition(plan(original).map(\.targetPercent) == [50, 50])
+        let draft = ScheduleDraft()
+        draft.begin(original, workdays: [.friday])
+        let holiday = WorkClock.localDay(friday(25, 17))
+        draft.daysOff.insert(holiday)
+        draft.workdays.insert(.monday)
+        draft.selectScope(.entireWeek)
+        let restored = try JSONDecoder().decode(WorkSchedule.self, from: JSONEncoder().encode(draft.scheduleToSave))
+        precondition(restored.daysOff == [holiday])
+        precondition(plan(restored).map(\.start) == [friday(18, 12)])
+        precondition(plan(restored).first?.targetPercent == 100)
+        draft.begin(original, workdays: [.friday])
+        precondition(draft.daysOff.isEmpty && draft.workdays == [.friday])
+        draft.begin(restored, workdays: [.friday])
+        draft.daysOff.remove(holiday)
+        precondition(plan(draft.scheduleToSave).count == 2)
     }
 
     static func migratesSharedSessions() throws {
@@ -267,6 +321,22 @@ struct WorkScheduleTests {
         let late = sample(hour: 10, minute: 50, used: 38)
         let nearingEnd = carryoverPace(late, history: [sample(hour: 10, minute: 20, used: 35)])
         precondition(budgetNotification(for: nearingEnd, quota: late, now: late.observedAt) == nil)
+    }
+
+    static func roundsWeeklySlowdownWithoutOverstatingWholePercents() {
+        // With half an hour left, another half hour at this rate repeats the last interval's spend.
+        func reduction(_ used: Double, from previous: Double) -> Int? {
+            let quota = sample(hour: 13, minute: 30, used: used)
+            let pace = carryoverPace(quota, history: [sample(hour: 13, used: previous)])
+            return pace.weeklyUsageReductionPercent
+        }
+        precondition(reduction(85, from: 75) == nil)
+        precondition(reduction(85, from: 70) == 1, "Avoid a zero-percent recommendation at the warning threshold")
+        precondition(reduction(80.2, from: 60.2) == 1)
+        precondition(reduction(85, from: 65) == 25)
+        precondition(reduction(85, from: 64) == 29)
+        precondition(reduction(100, from: 85) == nil)
+        precondition(carryoverPace(sample(hour: 13, used: 85)).weeklyUsageReductionPercent == nil)
     }
 
     static func warnsAtTheLimitAndSkipsStaleReadings() {

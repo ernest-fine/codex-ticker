@@ -28,11 +28,15 @@ struct MenuBarSummary {
     var title: String {
         guard let progress else { return period }
         let actual = DashboardFormat.percent(100 * progress.displayedAmount)
-        let reading = DashboardFormat.carryoverCredit(progress).map { "\($0) carryover credit · \(actual) net used" }
+        let reading = DashboardFormat.carryoverCredit(progress).map { "\($0) carryover credit" }
             ?? "\(actual) \(direction)"
         var parts = [period, reading]
+        if progress.showsRemaining, let credit = DashboardFormat.carryoverDescription(progress) {
+            parts.append(credit)
+        }
         if let target = progress.displayedTarget {
-            parts.append("Target \(DashboardFormat.percent(100 * target)) \(direction) by now")
+            let display: WeeklyTargetDisplay = progress.showsRemaining ? .left : .used
+            parts.append("\(display.plannedLabel) \(DashboardFormat.percent(100 * target))")
         }
         if weeklyAction == .checkUsage { parts.append("Last reading") }
         return parts.joined(separator: " · ")
@@ -97,8 +101,11 @@ struct MenuBarSummary {
                 }
                 if let target = progress.markerFraction {
                     let position = min(track.width - 1, max(0, track.width * target - 0.5))
+                    let tick = NSRect(x: position, y: 1, width: 1, height: 5)
+                    NSColor(Graphite.hero).setFill()
+                    tick.insetBy(dx: -1, dy: 0).fill()
                     NSColor(Graphite.ink).setFill()
-                    NSRect(x: position, y: 1, width: 1, height: 5).fill()
+                    tick.fill()
                 }
             }
             return true

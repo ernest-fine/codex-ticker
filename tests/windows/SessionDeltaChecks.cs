@@ -98,7 +98,7 @@ internal static class SessionDeltaChecks
     {
         var session = new WorkSession(Now.AddHours(-1), Now.AddHours(3), 10, 40,
             new SessionTemplate(Guid.Parse("00000000-0000-4000-8000-000000000001"), "Afternoon", 840, 1080));
-        return new Pace(Reset, [session], session, 30, 10, 2, 1, 40, null, 10, 8,
+        return new Pace(Reset, [session], session, 30, 10, 1, 40, null, 10, 8,
             SessionBudget: 20, SessionTarget: 10, SessionUsed: used, SessionStartInferred: false,
             PartialSince: null, SessionStatus: SessionPaceStatus.OnTrack);
     }

@@ -7,6 +7,10 @@ enum WorkClock {
         return calendar
     }
 
+    static func localDay(_ date: Date) -> DateComponents {
+        calendar.dateComponents([.year, .month, .day], from: date)
+    }
+
     static func boundary(on day: Date, at minute: Int, calendar: Calendar) -> Date? {
         guard let date = calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0,
                                        of: day, matchingPolicy: .nextTime, repeatedTimePolicy: .first),
@@ -69,6 +73,7 @@ struct SavedSessionTemplate: Codable, Equatable, Sendable {
 }
 
 struct WorkSchedule: Codable, Equatable, Sendable {
+    var daysOff: Set<DateComponents> = []
     private let defaultSessions: [SessionTemplate]
     private var daySessions: [Workday: [SessionTemplate]] = [:]
 
@@ -80,7 +85,7 @@ struct WorkSchedule: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessions, daySessions, morningStart, morningEnd, afternoonStart, afternoonEnd
+        case sessions, daySessions, daysOff, morningStart, morningEnd, afternoonStart, afternoonEnd
     }
 
     init(from decoder: Decoder) throws {
@@ -95,12 +100,14 @@ struct WorkSchedule: Codable, Equatable, Sendable {
                 afternoonEnd: values.decode(Int.self, forKey: .afternoonEnd)
             )
         }
+        daysOff = try values.decodeIfPresent(Set<DateComponents>.self, forKey: .daysOff) ?? []
         daySessions = try values.decodeIfPresent([Workday: [SessionTemplate]].self, forKey: .daySessions) ?? [:]
     }
 
     func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(defaultSessions, forKey: .sessions)
+        try values.encode(daysOff, forKey: .daysOff)
         if !daySessions.isEmpty {
             try values.encode(daySessions, forKey: .daySessions)
         }
@@ -218,8 +225,14 @@ enum PaceAction: Equatable {
 
 struct SessionGuidance {
     let action: PaceAction
-    let safeSessionPercentPerHour: Double?
+    let budgetOutlook: String?
     let weeklyRisk: Bool
+
+    var title: String {
+        if weeklyRisk && action == .keepPace { return "On track this session" }
+        if weeklyRisk && action == .slowDown { return "Slow down this session" }
+        return action.title
+    }
 }
 
 struct Pace {
@@ -228,7 +241,6 @@ struct Pace {
     let currentSession: WorkSession?
     let targetPercent: Double
     let remainingWorkHours: Double
-    let safeRate: Double?
     let recentRate: Double?
     let projectedPercent: Double?
     let exhaustionDate: Date?
@@ -236,6 +248,17 @@ struct Pace {
     let sessionProjectedRoomToTarget: Double?
     let sessionTargetFraction: Double?
     let sessionUsageChange: Double?
+
+    var weeklyUsageReductionPercent: Int? {
+        guard let projectedPercent, projectedPercent >= 100,
+              let recentRate, recentRate > 0, remainingWorkHours > 0 else { return nil }
+        // Only future usage can be reduced. Round up so the suggested cut covers the overshoot.
+        let futureUsage = recentRate * remainingWorkHours
+        let reduction = 100 * (projectedPercent - 100) / futureUsage
+        guard reduction.isFinite, reduction < 100 else { return nil }
+        // An exact 1% can evaluate to 1.0000000000000142% after subtracting the quota limit.
+        return max(1, Int(ceil(reduction - 1e-9)))
+    }
 
     var sessionUsedFraction: Double? {
         guard let share = currentSession?.targetPercent, share > 0, let sessionRoomToTarget else { return nil }
@@ -271,60 +294,6 @@ struct ShiftEndComparison {
     var actualLeft: Double { 100 - actualUsed }
 }
 
-struct QuotaProgress {
-    enum Level {
-        case unknown, withinTarget, slightlyOverTarget, overTarget
-    }
-
-    static let zeroDisplayThreshold = 0.05
-
-    let used: Double
-    let target: Double?
-    let showsRemaining: Bool
-    private let allowsNegativeUsed: Bool
-
-    init(used: Double, target: Double?, showsRemaining: Bool, allowsNegativeUsed: Bool = false) {
-        self.used = used
-        self.target = target
-        self.showsRemaining = showsRemaining
-        self.allowsNegativeUsed = allowsNegativeUsed
-    }
-
-    var displayedAmount: Double { displayedFraction(forUsed: used) }
-    var displayedTarget: Double? { target.map(displayedFraction(forUsed:)) }
-
-    var carryoverCredit: Double? {
-        let credit = -displayedAmount
-        return credit.isFinite && 100 * credit > Self.zeroDisplayThreshold ? credit : nil
-    }
-
-    var barFraction: Double {
-        if let carryoverCredit { return carryoverCredit / (1 + carryoverCredit) }
-        return min(1, max(0, displayedAmount))
-    }
-
-    var markerFraction: Double? {
-        displayedTarget.map { target in
-            let scheduledPosition = min(1, max(0, target))
-            guard let carryoverCredit else { return scheduledPosition }
-            // Credit extends the track before the scheduled quota.
-            return (carryoverCredit + scheduledPosition) / (1 + carryoverCredit)
-        }
-    }
-
-    var level: Level {
-        guard let target else { return .unknown }
-        if used <= target { return .withinTarget }
-        if used <= target * 1.10 { return .slightlyOverTarget }
-        return .overTarget
-    }
-
-    func displayedFraction(forUsed fraction: Double) -> Double {
-        if showsRemaining { return max(0, 1 - fraction) }
-        return allowsNegativeUsed ? fraction : max(0, fraction)
-    }
-}
-
 func shiftEndComparison(for session: WorkSession, quota: QuotaSample?, now: Date) -> ShiftEndComparison? {
     guard let quota, session.start <= now, now < session.end, now < quota.resetsAt,
           quota.observedAt <= now, (0...100).contains(quota.usedPercent) else { return nil }
@@ -341,7 +310,7 @@ func sessionGuidance(for pace: Pace, quota: QuotaSample?, now: Date) -> SessionG
     guard let quota, quota.resetsAt > now,
           (0...45 * minute).contains(now.timeIntervalSince(quota.observedAt))
     else {
-        return SessionGuidance(action: .checkUsage, safeSessionPercentPerHour: nil, weeklyRisk: false)
+        return SessionGuidance(action: .checkUsage, budgetOutlook: nil, weeklyRisk: false)
     }
 
     let weeklyExhausted = quota.usedPercent >= 100
@@ -352,24 +321,28 @@ func sessionGuidance(for pace: Pace, quota: QuotaSample?, now: Date) -> SessionG
     let action: PaceAction
     if weeklyExhausted || sessionStatus == .budgetUsed {
         action = .pause
-    } else if weeklyRisk || projectedOverBudget || sessionStatus == .overPace {
+    } else if projectedOverBudget || sessionStatus == .overPace {
         action = .slowDown
-    } else if let deviation = pace.sessionDeviation, -deviation >= max(0.5, session.targetPercent * 0.10) {
+    } else if !weeklyRisk, let deviation = pace.sessionDeviation, -deviation >= max(0.5, session.targetPercent * 0.10) {
         action = .roomToSpeedUp
     } else {
         action = sessionStatus == .onTrack ? .keepPace : .awaitingReadings
     }
 
-    let safeSessionPercentPerHour: Double?
-    if action != .pause, session.targetPercent > 0, let room = pace.sessionRoomToTarget, room > 0 {
-        let remainingHours = session.end.timeIntervalSince(now) / hour
-        let sessionRate = room / remainingHours
-        safeSessionPercentPerHour = min(sessionRate, pace.safeRate ?? sessionRate) * 100 / session.targetPercent
+    let budgetOutlook: String?
+    if action == .pause {
+        budgetOutlook = nil
+    } else if projectedOverBudget {
+        budgetOutlook = "Session budget may run out early."
+    } else if let room = pace.sessionProjectedRoomToTarget {
+        budgetOutlook = room < 0
+            ? "At this pace, you’ll be close to your session target."
+            : "At this pace, your budget should last through this session."
     } else {
-        safeSessionPercentPerHour = nil
+        budgetOutlook = "More usage readings will help estimate whether your budget will last."
     }
 
-    return SessionGuidance(action: action, safeSessionPercentPerHour: safeSessionPercentPerHour, weeklyRisk: weeklyRisk)
+    return SessionGuidance(action: action, budgetOutlook: budgetOutlook, weeklyRisk: weeklyRisk)
 }
 
 func calculatePace(
@@ -389,7 +362,6 @@ func calculatePace(
     let target = total > 0 ? 100 * elapsed / total : 0
     let used = quota.usedPercent
     let remainingHours = remaining / hour
-    let safeRate = remainingHours > 0 ? max(0, 100 - used) / remainingHours : nil
     let samples = currentQuotaSamples(history: history, quota: quota, windowStart: windowStart, now: now)
     let recentRate = recentWorkRate(samples: samples, sessions: sessions, now: now)
     let projected = remainingHours > 0 ? recentRate.map { used + $0 * remainingHours } : nil
@@ -414,7 +386,6 @@ func calculatePace(
         currentSession: currentSession,
         targetPercent: target,
         remainingWorkHours: remainingHours,
-        safeRate: safeRate,
         recentRate: recentRate,
         projectedPercent: projected,
         exhaustionDate: estimatedExhaustion(sessions: sessions, now: now, used: used, recentRate: recentRate),
@@ -446,7 +417,8 @@ private func makeWorkSessions(
     var day = calendar.startOfDay(for: start)
     var intervals: [(interval: DateInterval, template: SessionTemplate)] = []
     while day < end {
-        if let weekday = Workday(rawValue: calendar.component(.weekday, from: day)), workdays.contains(weekday) {
+        if let weekday = Workday(rawValue: calendar.component(.weekday, from: day)),
+           workdays.contains(weekday), !schedule.daysOff.contains(WorkClock.localDay(day)) {
             for template in schedule.orderedSessions(on: weekday) {
                 guard let opening = WorkClock.boundary(on: day, at: template.startMinute, calendar: calendar),
                       let closing = WorkClock.boundary(on: day, at: template.endMinute, calendar: calendar) else { continue }
