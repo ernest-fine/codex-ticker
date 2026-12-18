@@ -7,6 +7,10 @@ enum WorkClock {
         return calendar
     }
 
+    static func localDay(_ date: Date) -> DateComponents {
+        calendar.dateComponents([.year, .month, .day], from: date)
+    }
+
     static func boundary(on day: Date, at minute: Int, calendar: Calendar) -> Date? {
         guard let date = calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0,
                                        of: day, matchingPolicy: .nextTime, repeatedTimePolicy: .first),
@@ -69,6 +73,7 @@ struct SavedSessionTemplate: Codable, Equatable, Sendable {
 }
 
 struct WorkSchedule: Codable, Equatable, Sendable {
+    var daysOff: Set<DateComponents> = []
     private let defaultSessions: [SessionTemplate]
     private var daySessions: [Workday: [SessionTemplate]] = [:]
 
@@ -80,7 +85,7 @@ struct WorkSchedule: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessions, daySessions, morningStart, morningEnd, afternoonStart, afternoonEnd
+        case sessions, daySessions, daysOff, morningStart, morningEnd, afternoonStart, afternoonEnd
     }
 
     init(from decoder: Decoder) throws {
@@ -95,12 +100,14 @@ struct WorkSchedule: Codable, Equatable, Sendable {
                 afternoonEnd: values.decode(Int.self, forKey: .afternoonEnd)
             )
         }
+        daysOff = try values.decodeIfPresent(Set<DateComponents>.self, forKey: .daysOff) ?? []
         daySessions = try values.decodeIfPresent([Workday: [SessionTemplate]].self, forKey: .daySessions) ?? [:]
     }
 
     func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(defaultSessions, forKey: .sessions)
+        try values.encode(daysOff, forKey: .daysOff)
         if !daySessions.isEmpty {
             try values.encode(daySessions, forKey: .daySessions)
         }
@@ -410,7 +417,8 @@ private func makeWorkSessions(
     var day = calendar.startOfDay(for: start)
     var intervals: [(interval: DateInterval, template: SessionTemplate)] = []
     while day < end {
-        if let weekday = Workday(rawValue: calendar.component(.weekday, from: day)), workdays.contains(weekday) {
+        if let weekday = Workday(rawValue: calendar.component(.weekday, from: day)),
+           workdays.contains(weekday), !schedule.daysOff.contains(WorkClock.localDay(day)) {
             for template in schedule.orderedSessions(on: weekday) {
                 guard let opening = WorkClock.boundary(on: day, at: template.startMinute, calendar: calendar),
                       let closing = WorkClock.boundary(on: day, at: template.endMinute, calendar: calendar) else { continue }
