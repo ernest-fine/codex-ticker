@@ -140,35 +140,40 @@ private struct GraphiteButtonStyle: ButtonStyle {
 }
 
 struct GraphiteSegments<Value: Hashable>: View {
+    enum Style { case segments, tabs }
+    private let style: Style
     private let label: String
     @Binding private var selection: Value
     private let options: [(String, Value)]
     @FocusState private var focusedOption: Value?
     @Environment(\.layoutDirection) private var layoutDirection
 
-    init(_ label: String, selection: Binding<Value>, options: [(String, Value)]) {
+    init(_ label: String, selection: Binding<Value>, options: [(String, Value)], style: Style = .segments) {
+        self.style = style
         self.label = label
         _selection = selection
         self.options = options
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: style == .tabs ? 0 : 4) {
             ForEach(options.indices, id: \.self) { index in
                 let (title, value) = options[index]
                 Button(title) { selection = value }
-                    .buttonStyle(SegmentStyle(selected: selection == value, focused: focusedOption == value))
+                    .buttonStyle(SegmentStyle(style: style, selected: selection == value, focused: focusedOption == value))
                     .focused($focusedOption, equals: value)
                     .accessibilityAddTraits(selection == value ? .isSelected : [])
             }
         }
-        .padding(3)
-        .background(Graphite.field, in: RoundedRectangle(cornerRadius: 9))
-        .overlay {
-            RoundedRectangle(cornerRadius: 9).strokeBorder(Graphite.line)
-                .allowsHitTesting(false)
+        .padding(style == .tabs ? 0 : 3)
+        .background(alignment: .bottom) {
+            if style == .tabs {
+                Graphite.line.frame(height: 1)
+            } else {
+                RoundedRectangle(cornerRadius: 9).fill(Graphite.field).strokeBorder(Graphite.line)
+            }
         }
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: style == .segments, vertical: false)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
         .onMoveCommand { direction in
@@ -187,19 +192,32 @@ struct GraphiteSegments<Value: Hashable>: View {
     }
 
     private struct SegmentStyle: ButtonStyle {
+        let style: Style
         let selected: Bool
         let focused: Bool
 
         func makeBody(configuration: Configuration) -> some View {
             let shape = RoundedRectangle(cornerRadius: 6)
-            configuration.label
-                .font(.callout.weight(selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Graphite.primaryInk : Graphite.muted)
-                .padding(.horizontal, 9)
-                .frame(minHeight: 24)
-                .background(selected ? Graphite.primary : configuration.isPressed ? Graphite.selection : .clear, in: shape)
-                .graphiteFocusRing(focused, shape: shape)
-                .contentShape(.rect)
+            if style == .tabs {
+                configuration.label
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Graphite.ink : Graphite.muted)
+                    .frame(maxWidth: .infinity, minHeight: Graphite.controlHeight)
+                    .overlay(alignment: .bottom) {
+                        if selected { Graphite.onPace.frame(height: 2) }
+                    }
+                    .graphiteFocusRing(focused, shape: shape)
+                    .contentShape(.rect)
+            } else {
+                configuration.label
+                    .font(.callout.weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Graphite.primaryInk : Graphite.muted)
+                    .padding(.horizontal, 9)
+                    .frame(minHeight: 24)
+                    .background(selected ? Graphite.primary : configuration.isPressed ? Graphite.selection : .clear, in: shape)
+                    .graphiteFocusRing(focused, shape: shape)
+                    .contentShape(.rect)
+            }
         }
     }
 }

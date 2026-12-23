@@ -18,7 +18,7 @@ Keep Codex Ticker running for background updates and notifications. Ticker check
 
 ## Plan your quota
 
-Open **Edit schedule** on macOS or **Schedule → Weekly pacing** on Windows.
+On macOS, open **Edit schedule**. Choose **Workdays** for regular days and days off, **Sessions** for hours, or **Budget** for your weekly target. Switch tabs freely, then choose **Save** once to apply your changes. On Windows, open **Schedule → Weekly pacing**.
 
 - Turn on **I work all day** to spread your weekly target evenly across every hour until reset, including nights, weekends and days off. Ticker shows weekly usage without assigning it to sessions. Turn it off to return to your saved schedule.
 - Set **Weekly usage target** from 1% to 100%. For example, 95% leaves 5% in reserve. Ticker divides the target across scheduled hours so the last session ends at 95% used. With all-day pacing, the target applies at reset. An earlier manual reset target shortens either plan.
@@ -28,7 +28,7 @@ Open **Edit schedule** on macOS or **Schedule → Weekly pacing** on Windows.
 
 - Use **Used** or **Left** to choose how the app shows quota and targets.
 - Choose **Session** or **Weekly** in the quota card. Session shows the change since the previous reading as a percentage of your session quota when both readings are available. On macOS, the Session view uses the share of weekly quota planned for that session. Using more than planned leaves less for the next session. In **Used**, unused quota from earlier sessions shows up as **Carryover credit** until it’s spent. The dashboard and menu bar show remaining credit as a blue segment before the scheduled quota, with the target marker on the scheduled portion. **25% credit** is equivalent to **125% Left**.
-- On macOS, open **Edit schedule** to choose regular workdays and session hours. Under **Days off**, add a date to skip its sessions and redistribute quota across the remaining scheduled hours. Past dates disappear from the editor. Save the schedule to apply all changes.
+- On macOS, under **Workdays → Days off**, add a date to skip its sessions and redistribute quota across the remaining scheduled hours. Past dates disappear from the editor.
 - On Windows, open **Schedule → Edit sessions** and use **Work days** to choose recurring days.
 - Choose **Edited days** to set each day’s hours or **Entire week** to use one schedule for all seven days. The **Work sessions** table shows each session’s share of weekly quota and its end target. When the share is the same for every session in a column, it appears in the column heading.
 - In the schedule editor, choose **Save as template** to keep a named copy of the session names and hours on screen. Choose **Apply template** to fill the selected day or entire-week draft, then save the schedule to use it. Templates are stored locally and are available the next time you open Ticker.

@@ -2,6 +2,10 @@ import SwiftUI
 
 @MainActor
 final class ScheduleDraft: ObservableObject {
+    enum Tab: Hashable {
+        case workdays, sessions, budget
+    }
+
     enum ApplyScope: Hashable {
         case editedDays, entireWeek
     }
@@ -11,6 +15,7 @@ final class ScheduleDraft: ObservableObject {
         case week
     }
 
+    @Published var tab: Tab = .workdays
     @Published var allDay = false
     @Published var budgetPercent = 100
     @Published var workdays = Workday.standard
@@ -38,6 +43,7 @@ final class ScheduleDraft: ObservableObject {
     }
 
     func begin(_ schedule: WorkSchedule, workdays: Set<Workday>) {
+        tab = schedule.allDay ? .budget : .workdays
         allDay = schedule.allDay
         budgetPercent = schedule.budgetPercent
         self.workdays = workdays
@@ -123,59 +129,62 @@ struct ScheduleEditor: View {
     let save: (WorkSchedule) -> Void
     @FocusState private var focusedName: UUID?
     @ViewState private var addedSession: UUID?
-    @ViewState private var fieldsHeight: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Edit schedule")
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-
-            Toggle("I work all day", isOn: $draft.allDay)
-                .toggleStyle(.switch)
-                .tint(Graphite.onPace)
-            if draft.allDay {
-                Text("Ticker tracks weekly usage around the clock. Turn this off to use your saved schedule again.")
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(Graphite.muted)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Weekly usage target").font(.headline)
-                    Slider(value: Binding(
-                        get: { Double(draft.budgetPercent) },
-                        set: { draft.budgetPercent = Int($0.rounded()) }
-                    ), in: 1...100)
-                    .accessibilityLabel("Weekly usage target")
-                    .accessibilityValue("\(draft.budgetPercent)%")
+            HStack {
+                Text("Edit schedule")
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Toggle("I work all day", isOn: $draft.allDay)
+                    .toggleStyle(.switch)
                     .tint(Graphite.onPace)
-                    Stepper("\(draft.budgetPercent)%", value: $draft.budgetPercent, in: 1...100)
-                        .monospacedDigit()
-                        .accessibilityLabel("Weekly usage target")
-                        .accessibilityValue("\(draft.budgetPercent)%")
+            }
+
+            GraphiteSegments("Schedule settings", selection: $draft.tab, options: [
+                ("Workdays", .workdays), ("Sessions", .sessions), ("Budget", .budget)
+            ], style: .tabs)
+            .onChange(of: draft.tab) { focusedName = nil }
+
+            let readOnly = draft.allDay && draft.tab != .budget
+            VStack(alignment: .leading, spacing: 12) {
+                switch draft.tab {
+                case .workdays:
+                    workdayFields
+                case .sessions:
+                    sessionSettings
+                case .budget:
+                    budgetFields
                 }
-                let end = draft.allDay ? "by reset" : "by the end of the last session"
-                Text("Use \(draft.budgetPercent)% \(end) · \(100 - draft.budgetPercent)% in reserve")
-                    .font(.callout)
-                    .foregroundStyle(Graphite.muted)
             }
-            if !draft.allDay {
-                Divider()
-                scheduleFields
-            }
+            .frame(maxWidth: .infinity, minHeight: 240, maxHeight: 240, alignment: .topLeading)
+            .disabled(readOnly)
+            .opacity(readOnly ? 0.6 : 1)
 
             let scheduleToSave = draft.scheduleToSave
             if !scheduleToSave.isValid {
-                ValidationMessage(message: validationMessage(for: scheduleToSave))
+                ValidationMessage(message: draft.tab == .sessions
+                    ? validationMessage(for: scheduleToSave)
+                    : "Open Sessions to fix missing names or overlapping hours.")
             }
 
             Divider()
             HStack(spacing: 8) {
+                if readOnly {
+                    Text("Turn off “I work all day” to edit your schedule.")
+                        .font(.callout)
+                        .foregroundStyle(Graphite.muted)
+                } else if !draft.allDay && draft.applyScope == .entireWeek {
+                    Text(draft.sessions.isEmpty ? "Saving clears sessions for all days." : "Saving replaces sessions for all days.")
+                        .font(.callout)
+                        .foregroundStyle(Graphite.muted)
+                }
                 Spacer(minLength: 0)
                 Button("Cancel", action: cancel)
                     .graphiteButton(.quiet)
                     .keyboardShortcut(.cancelAction)
-                Button(!draft.allDay && draft.applyScope == .entireWeek ? "Apply to entire week" : "Save schedule", action: saveSchedule)
+                Button("Save", action: saveSchedule)
                     .graphiteButton(.primary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!scheduleToSave.isValid)
@@ -184,7 +193,7 @@ struct ScheduleEditor: View {
     }
 
     @ViewBuilder
-    private var scheduleFields: some View {
+    private var workdayFields: some View {
         Text("Regular workdays").font(.headline)
         HStack(spacing: 4) {
             ForEach(Workday.allCases, id: \.self) { day in
@@ -199,8 +208,38 @@ struct ScheduleEditor: View {
                 .accessibilityLabel(day.title)
             }
         }
-        DaysOffEditor(daysOff: $draft.daysOff)
         Divider()
+        DaysOffEditor(daysOff: $draft.daysOff)
+    }
+
+    @ViewBuilder
+    private var budgetFields: some View {
+        let end = draft.allDay ? "by reset" : "by the end of the last session"
+        Text("Weekly usage target").font(.headline)
+        Text("How much of your weekly quota do you plan to use \(end)?")
+            .foregroundStyle(Graphite.muted)
+            .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 12) {
+            Slider(value: Binding(
+                get: { Double(draft.budgetPercent) },
+                set: { draft.budgetPercent = Int($0.rounded()) }
+            ), in: 1...100)
+            .accessibilityLabel("Weekly usage target")
+            .accessibilityValue("\(draft.budgetPercent)%")
+            .tint(Graphite.onPace)
+            Stepper("\(draft.budgetPercent)%", value: $draft.budgetPercent, in: 1...100)
+                .monospacedDigit()
+                .accessibilityLabel("Weekly usage target")
+                .accessibilityValue("\(draft.budgetPercent)%")
+        }
+        Text(draft.budgetPercent == 100
+             ? "Your plan uses the full weekly quota."
+             : "Your plan leaves \(100 - draft.budgetPercent)% in reserve.")
+            .foregroundStyle(Graphite.muted)
+    }
+
+    @ViewBuilder
+    private var sessionSettings: some View {
         scopeControls
 
         if draft.applyScope == .editedDays {
@@ -221,13 +260,7 @@ struct ScheduleEditor: View {
                 ScrollView {
                     sessionFields(in: draft.sessionList)
                         .padding(3)
-                        .onGeometryChange(for: CGFloat.self) { geometry in
-                            geometry.size.height
-                        } action: { height in
-                            fieldsHeight = height
-                        }
                 }
-                .frame(height: min(168, fieldsHeight ?? 168))
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: addedSession, initial: true) { _, added in
                     guard let added else { return }
@@ -254,12 +287,6 @@ struct ScheduleEditor: View {
                 focusedName = nil
                 draft.applyTemplate(template)
             }
-        }
-
-        if draft.applyScope == .entireWeek {
-            Text(draft.sessions.isEmpty ? "Clears sessions for all days." : "Replaces schedules for all days.")
-                .font(.caption)
-                .foregroundStyle(Graphite.muted)
         }
     }
 

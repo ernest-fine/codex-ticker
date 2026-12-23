@@ -5,6 +5,7 @@ import Foundation
 struct WorkScheduleTests {
     static func main() throws {
         try migratesSharedSessions()
+        sharesOneDraftAcrossScheduleTabs()
         try pacesContinuouslyWithoutSessions()
         checksBudgetWarnings()
         laysOutCalendarMonths()
@@ -24,7 +25,7 @@ struct WorkScheduleTests {
         sessionChangeUsesTheLatestReadingWithinTheSession()
         sessionChangeSkipsMissingStaleAndResetReadings()
         try retainsManualResetTargetAcrossRefresh()
-        print("20 pacing and schedule tests passed")
+        print("21 pacing and schedule tests passed")
     }
 
     static func retainsManualResetTargetAcrossRefresh() throws {
@@ -123,6 +124,38 @@ struct WorkScheduleTests {
         ])
         let restored = try JSONDecoder().decode(WorkSchedule.self, from: shared)
         precondition(restored.sessions(on: .friday) == WorkSchedule.standard.sessions(on: .friday))
+    }
+
+    static func sharesOneDraftAcrossScheduleTabs() {
+        let draft = ScheduleDraft()
+        let original = WorkSchedule.standard
+        let holiday = DateComponents(year: 2027, month: 1, day: 1)
+        draft.begin(original, workdays: [.monday])
+        precondition(draft.tab == .workdays)
+        draft.workdays.insert(.friday)
+        draft.daysOff.insert(holiday)
+        draft.tab = .sessions
+        draft.day = .friday
+        let id = draft.sessions[0].id
+        draft.setSessionField(\.name, to: "", id: id, in: draft.sessionList)
+        draft.tab = .budget
+        draft.budgetPercent = 95
+        precondition(!draft.scheduleToSave.isValid, "Hidden invalid sessions still block Save")
+        draft.tab = .sessions
+        precondition(draft.day == .friday && draft.sessions[0].name.isEmpty)
+        draft.setSessionField(\.name, to: "Focus", id: id, in: draft.sessionList)
+        draft.tab = .workdays
+        let saved = draft.scheduleToSave
+        precondition(saved.isValid && saved.sessions(on: .friday)[0].name == "Focus")
+        precondition(draft.workdays == [.monday, .friday] && saved.daysOff == [holiday])
+        precondition(saved.budgetPercent == 95)
+
+        // Reopening after Cancel starts from the stored schedule.
+        draft.begin(original, workdays: [.monday])
+        precondition(draft.scheduleToSave == original && draft.workdays == [.monday])
+        draft.allDay = true
+        draft.begin(draft.scheduleToSave, workdays: [.monday])
+        precondition(draft.tab == .budget && draft.allDay)
     }
 
     static func keepsDayEditsIndependent() throws {
