@@ -73,6 +73,8 @@ struct SavedSessionTemplate: Codable, Equatable, Sendable {
 }
 
 struct WorkSchedule: Codable, Equatable, Sendable {
+    var allDay = false
+    var budgetPercent = 100
     var daysOff: Set<DateComponents> = []
     private let defaultSessions: [SessionTemplate]
     private var daySessions: [Workday: [SessionTemplate]] = [:]
@@ -85,7 +87,7 @@ struct WorkSchedule: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sessions, daySessions, daysOff, morningStart, morningEnd, afternoonStart, afternoonEnd
+        case allDay, budgetPercent, sessions, daySessions, daysOff, morningStart, morningEnd, afternoonStart, afternoonEnd
     }
 
     init(from decoder: Decoder) throws {
@@ -100,12 +102,18 @@ struct WorkSchedule: Codable, Equatable, Sendable {
                 afternoonEnd: values.decode(Int.self, forKey: .afternoonEnd)
             )
         }
+        allDay = try values.decodeIfPresent(Bool.self, forKey: .allDay) ?? false
+        if let budget = try values.decodeIfPresent(Int.self, forKey: .budgetPercent), (1...100).contains(budget) {
+            budgetPercent = budget
+        }
         daysOff = try values.decodeIfPresent(Set<DateComponents>.self, forKey: .daysOff) ?? []
         daySessions = try values.decodeIfPresent([Workday: [SessionTemplate]].self, forKey: .daySessions) ?? [:]
     }
 
     func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(allDay, forKey: .allDay)
+        try values.encode(budgetPercent, forKey: .budgetPercent)
         try values.encode(defaultSessions, forKey: .sessions)
         try values.encode(daysOff, forKey: .daysOff)
         if !daySessions.isEmpty {
@@ -130,7 +138,7 @@ struct WorkSchedule: Codable, Equatable, Sendable {
     }
 
     var isValid: Bool {
-        Self.areValid(defaultSessions) && invalidDays.isEmpty
+        (1...100).contains(budgetPercent) && Self.areValid(defaultSessions) && invalidDays.isEmpty
     }
 
     private static func areValid(_ sessions: [SessionTemplate]) -> Bool {
@@ -216,10 +224,10 @@ enum PaceAction: Equatable {
         guard quota.resetsAt > now, (0...45 * minute).contains(now.timeIntervalSince(quota.observedAt)) else {
             return .checkUsage
         }
-        if quota.usedPercent >= 100 { return .pause }
+        if quota.usedPercent >= (pace?.budgetPercent ?? 100) { return .pause }
         guard let pace, pace.remainingWorkHours > 0 else { return .offHours }
         guard let projected = pace.projectedPercent else { return .awaitingReadings }
-        return projected >= 100 ? .slowDown : .keepPace
+        return projected >= pace.budgetPercent ? .slowDown : .keepPace
     }
 }
 
@@ -236,6 +244,8 @@ struct SessionGuidance {
 }
 
 struct Pace {
+    let allDay: Bool
+    let budgetPercent: Double
     let planEndsAt: Date
     let sessions: [WorkSession]
     let currentSession: WorkSession?
@@ -250,11 +260,11 @@ struct Pace {
     let sessionUsageChange: Double?
 
     var weeklyUsageReductionPercent: Int? {
-        guard let projectedPercent, projectedPercent >= 100,
+        guard let projectedPercent, projectedPercent >= budgetPercent,
               let recentRate, recentRate > 0, remainingWorkHours > 0 else { return nil }
         // Only future usage can be reduced. Round up so the suggested cut covers the overshoot.
         let futureUsage = recentRate * remainingWorkHours
-        let reduction = 100 * (projectedPercent - 100) / futureUsage
+        let reduction = 100 * (projectedPercent - budgetPercent) / futureUsage
         guard reduction.isFinite, reduction < 100 else { return nil }
         // An exact 1% can evaluate to 1.0000000000000142% after subtracting the quota limit.
         return max(1, Int(ceil(reduction - 1e-9)))
@@ -313,8 +323,8 @@ func sessionGuidance(for pace: Pace, quota: QuotaSample?, now: Date) -> SessionG
         return SessionGuidance(action: .checkUsage, budgetOutlook: nil, weeklyRisk: false)
     }
 
-    let weeklyExhausted = quota.usedPercent >= 100
-    let weeklyRisk = weeklyExhausted || (pace.projectedPercent ?? 0) >= 100
+    let weeklyExhausted = quota.usedPercent >= pace.budgetPercent
+    let weeklyRisk = weeklyExhausted || (pace.projectedPercent ?? 0) >= pace.budgetPercent
     let sessionStatus = pace.sessionStatus
     let projectedOverBudget = (pace.sessionProjectedRoomToTarget ?? 0) < -0.75
 
@@ -353,17 +363,22 @@ func calculatePace(
     let windowStart = quota.resetsAt.addingTimeInterval(-Double(quota.windowMinutes) * minute)
     let planEndsAt = resetTarget?.activeDeadline(for: quota, now: now) ?? quota.resetsAt
     let activeSchedule = schedule.isValid ? schedule : .standard
-    let sessions = makeWorkSessions(
+    let budget = Double(activeSchedule.budgetPercent)
+    let sessions = activeSchedule.allDay ? [] : makeWorkSessions(
         from: windowStart, until: planEndsAt, schedule: activeSchedule, workdays: workdays
     )
-    let elapsed = workSeconds(sessions, from: windowStart, until: now)
-    let remaining = workSeconds(sessions, from: now, until: planEndsAt)
+    // Continuous pacing uses the whole window without creating a session or attributing usage to one.
+    let intervals = activeSchedule.allDay && windowStart < planEndsAt
+        ? [DateInterval(start: windowStart, end: planEndsAt)]
+        : sessions.map { DateInterval(start: $0.start, end: $0.end) }
+    let elapsed = workSeconds(intervals, from: windowStart, until: now)
+    let remaining = workSeconds(intervals, from: now, until: planEndsAt)
     let total = elapsed + remaining
-    let target = total > 0 ? 100 * elapsed / total : 0
+    let target = total > 0 ? budget * elapsed / total : 0
     let used = quota.usedPercent
     let remainingHours = remaining / hour
     let samples = currentQuotaSamples(history: history, quota: quota, windowStart: windowStart, now: now)
-    let recentRate = recentWorkRate(samples: samples, sessions: sessions, now: now)
+    let recentRate = recentWorkRate(samples: samples, intervals: intervals, now: now)
     let projected = remainingHours > 0 ? recentRate.map { used + $0 * remainingHours } : nil
     let currentSession = sessions.first { $0.start <= now && now < $0.end }
     let sessionRoomToTarget = currentSession.map { $0.cumulativeTargetPercent - used }
@@ -381,6 +396,8 @@ func calculatePace(
     }
 
     return Pace(
+        allDay: activeSchedule.allDay,
+        budgetPercent: budget,
         planEndsAt: planEndsAt,
         sessions: sessions,
         currentSession: currentSession,
@@ -388,7 +405,8 @@ func calculatePace(
         remainingWorkHours: remainingHours,
         recentRate: recentRate,
         projectedPercent: projected,
-        exhaustionDate: estimatedExhaustion(sessions: sessions, now: now, used: used, recentRate: recentRate),
+        exhaustionDate: estimatedExhaustion(intervals: intervals, now: now, used: used,
+                                             budget: budget, recentRate: recentRate),
         sessionRoomToTarget: sessionRoomToTarget,
         sessionProjectedRoomToTarget: sessionProjectedRoomToTarget,
         sessionTargetFraction: sessionTargetFraction,
@@ -440,16 +458,16 @@ private func makeWorkSessions(
         return WorkSession(
             start: interval.start,
             end: interval.end,
-            targetPercent: 100 * interval.duration / duration,
-            cumulativeTargetPercent: 100 * scheduledThroughEnd / duration,
+            targetPercent: Double(schedule.budgetPercent) * interval.duration / duration,
+            cumulativeTargetPercent: Double(schedule.budgetPercent) * scheduledThroughEnd / duration,
             template: template
         )
     }
 }
 
-private func workSeconds(_ sessions: [WorkSession], from start: Date, until end: Date) -> TimeInterval {
-    sessions.reduce(0) { total, session in
-        total + max(0, min(end, session.end).timeIntervalSince(max(start, session.start)))
+private func workSeconds(_ intervals: [DateInterval], from start: Date, until end: Date) -> TimeInterval {
+    intervals.reduce(0) { total, interval in
+        total + max(0, min(end, interval.end).timeIntervalSince(max(start, interval.start)))
     }
 }
 
@@ -494,18 +512,18 @@ private func currentQuotaSamples(
     }
 }
 
-private func recentWorkRate(samples: [QuotaSample], sessions: [WorkSession], now: Date) -> Double? {
+private func recentWorkRate(samples: [QuotaSample], intervals: [DateInterval], now: Date) -> Double? {
     guard let latest = samples.last,
-          workSeconds(sessions, from: latest.observedAt, until: now) <= 30 * minute
+          workSeconds(intervals, from: latest.observedAt, until: now) <= 30 * minute
     else { return nil }
 
     var secondsObserved: TimeInterval = 0
     var usageObserved = 0.0
     for (earlier, later) in zip(samples, samples.dropFirst()).reversed() {
-        let secondsSince = workSeconds(sessions, from: later.observedAt, until: now)
+        let secondsSince = workSeconds(intervals, from: later.observedAt, until: now)
         guard secondsSince < 4 * hour else { break }
         let duration = later.observedAt.timeIntervalSince(earlier.observedAt)
-        let scheduled = workSeconds(sessions, from: earlier.observedAt, until: later.observedAt)
+        let scheduled = workSeconds(intervals, from: earlier.observedAt, until: later.observedAt)
         // A quota increase across an off-hours gap cannot be timed to a work session.
         let increase = later.usedPercent - earlier.usedPercent
         guard increase == 0 || duration - scheduled < 1 else { continue }
@@ -519,14 +537,14 @@ private func recentWorkRate(samples: [QuotaSample], sessions: [WorkSession], now
 }
 
 private func estimatedExhaustion(
-    sessions: [WorkSession], now: Date, used: Double, recentRate: Double?
+    intervals: [DateInterval], now: Date, used: Double, budget: Double, recentRate: Double?
 ) -> Date? {
-    if used >= 100 { return now }
+    if used >= budget { return now }
     guard let recentRate, recentRate > 0 else { return nil }
-    var secondsToExhaustion = (100 - used) * hour / recentRate
-    for session in sessions where session.end > now {
-        let start = max(now, session.start)
-        let duration = session.end.timeIntervalSince(start)
+    var secondsToExhaustion = (budget - used) * hour / recentRate
+    for interval in intervals where interval.end > now {
+        let start = max(now, interval.start)
+        let duration = interval.end.timeIntervalSince(start)
         if secondsToExhaustion <= duration {
             return start.addingTimeInterval(secondsToExhaustion)
         }

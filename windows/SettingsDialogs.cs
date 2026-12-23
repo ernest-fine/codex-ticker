@@ -15,6 +15,39 @@ internal static class SettingsDialogs
         DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday
     ];
 
+    public static async Task<(bool AllDay, int BudgetPercent)?> EditPacingAsync(XamlRoot root, Preferences preferences)
+    {
+        var allDay = new ToggleSwitch { Header = "I work all day", IsOn = preferences.AllDay };
+        var target = new Slider
+        {
+            Header = "Weekly usage target", Minimum = 1, Maximum = 100,
+            StepFrequency = 1, Value = preferences.BudgetPercent
+        };
+        var explanation = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var reserve = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var body = new StackPanel { Spacing = 12 };
+        body.Children.Add(allDay);
+        body.Children.Add(explanation);
+        body.Children.Add(target);
+        body.Children.Add(reserve);
+
+        void Update()
+        {
+            explanation.Text = allDay.IsOn
+                ? "Ticker tracks weekly usage around the clock. Turn this off to use your saved schedule again."
+                : "Weekly pacing follows your saved workdays and sessions.";
+            int percent = (int)Math.Round(target.Value);
+            string end = allDay.IsOn ? "reset" : "the end of the last session";
+            reserve.Text = $"Plan to use {percent}% by {end} and leave {100 - percent}% in reserve.";
+        }
+        allDay.Toggled += (_, _) => Update();
+        target.ValueChanged += (_, _) => Update();
+        Update();
+        var dialog = Create(root, "Weekly pacing", "Save", body);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+        return (allDay.IsOn, (int)Math.Round(target.Value));
+    }
+
     public static async Task<WorkSchedule?> EditSessionsAsync(
         XamlRoot root, Preferences preferences, DateTimeOffset now, Action<SavedSessionTemplate[]> saveTemplates)
     {

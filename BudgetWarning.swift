@@ -2,7 +2,7 @@ import Foundation
 
 struct BudgetWarning: Equatable, Sendable {
     enum Scope {
-        case weekly
+        case weekly(Int)
         case session(WorkSession)
     }
 
@@ -18,8 +18,8 @@ struct BudgetWarning: Equatable, Sendable {
          title: String? = nil) {
         let resetTime = reset.timeIntervalSince1970
         switch scope {
-        case .weekly:
-            identifier = "weekly.\(resetTime)"
+        case .weekly(let percent):
+            identifier = "weekly.\(resetTime)" + (percent == 100 ? "" : ".\(percent)")
             expiresAt = min(reset, deadline ?? reset)
             self.title = title ?? "Weekly Codex budget at risk"
         case .session(let session):
@@ -54,7 +54,9 @@ func budgetNotification(for pace: Pace, quota: QuotaSample, now: Date) -> Budget
     }
 
     if let weekly, weekly <= (sessionTarget?.1 ?? .distantFuture) {
-        return imminentWarning(scope: .weekly, name: "weekly limit", date: weekly,
+        let percent = quota.usedPercent >= 100 ? 100 : Int(pace.budgetPercent)
+        let name = percent == 100 ? "weekly limit" : "\(percent)% weekly target"
+        return imminentWarning(scope: .weekly(percent), name: name, date: weekly,
                                reset: quota.resetsAt, deadline: pace.planEndsAt, now: now)
     }
     if let (session, date) = sessionTarget {

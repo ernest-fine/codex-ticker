@@ -11,10 +11,13 @@ final class ScheduleDraft: ObservableObject {
         case week
     }
 
+    @Published var allDay = false
+    @Published var budgetPercent = 100
     @Published var workdays = Workday.standard
     @Published var daysOff: Set<DateComponents> = []
     @Published var day: Workday = .monday
     @Published private(set) var applyScope: ApplyScope = .editedDays
+    private var originalSchedule = WorkSchedule.standard
     @Published private var editedSchedule: WorkSchedule = .standard
     @Published private var sharedSessions: [SessionTemplate]?
 
@@ -23,14 +26,23 @@ final class ScheduleDraft: ObservableObject {
     var canAddSession: Bool { nextTimeSlot != nil }
 
     var scheduleToSave: WorkSchedule {
-        var result = applyScope == .entireWeek ? WorkSchedule(sessions: sessions) : editedSchedule
-        result.daysOff = daysOff
+        // Hidden edits (especially Entire week) must never replace the saved schedule.
+        var result = originalSchedule
+        if !allDay {
+            result = applyScope == .entireWeek ? WorkSchedule(sessions: sessions) : editedSchedule
+            result.daysOff = daysOff
+        }
+        result.allDay = allDay
+        result.budgetPercent = budgetPercent
         return result
     }
 
     func begin(_ schedule: WorkSchedule, workdays: Set<Workday>) {
+        allDay = schedule.allDay
+        budgetPercent = schedule.budgetPercent
         self.workdays = workdays
         daysOff = schedule.daysOff
+        originalSchedule = schedule
         editedSchedule = schedule
         sharedSessions = nil
         applyScope = .editedDays
@@ -119,81 +131,37 @@ struct ScheduleEditor: View {
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
 
-            Text("Regular workdays").font(.headline)
-            HStack(spacing: 4) {
-                ForEach(Workday.allCases, id: \.self) { day in
-                    Toggle(String(day.title.prefix(3)), isOn: Binding(
-                        get: { draft.workdays.contains(day) },
-                        set: { enabled in
-                            if enabled { draft.workdays.insert(day) }
-                            else { draft.workdays.remove(day) }
-                        }
-                    ))
-                    .toggleStyle(WorkdayCheckboxStyle())
-                    .accessibilityLabel(day.title)
-                }
+            Toggle("I work all day", isOn: $draft.allDay)
+                .toggleStyle(.switch)
+                .tint(Graphite.onPace)
+            if draft.allDay {
+                Text("Ticker tracks weekly usage around the clock. Turn this off to use your saved schedule again.")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Graphite.muted)
             }
-            DaysOffEditor(daysOff: $draft.daysOff)
-            Divider()
-            scopeControls
-
-            if draft.applyScope == .editedDays {
-                dayBar
-                if !draft.workdays.contains(draft.day) {
-                    Text("\(draft.day.title) is excluded from your quota plan.")
-                        .font(.caption)
-                        .foregroundStyle(Graphite.muted)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Weekly usage target").font(.headline)
+                    Slider(value: Binding(
+                        get: { Double(draft.budgetPercent) },
+                        set: { draft.budgetPercent = Int($0.rounded()) }
+                    ), in: 1...100)
+                    .accessibilityLabel("Weekly usage target")
+                    .accessibilityValue("\(draft.budgetPercent)%")
+                    .tint(Graphite.onPace)
+                    Stepper("\(draft.budgetPercent)%", value: $draft.budgetPercent, in: 1...100)
+                        .monospacedDigit()
+                        .accessibilityLabel("Weekly usage target")
+                        .accessibilityValue("\(draft.budgetPercent)%")
                 }
-            }
-
-            if draft.sessions.isEmpty {
-                Text("No sessions")
+                let end = draft.allDay ? "by reset" : "by the end of the last session"
+                Text("Use \(draft.budgetPercent)% \(end) · \(100 - draft.budgetPercent)% in reserve")
                     .font(.callout)
                     .foregroundStyle(Graphite.muted)
-            } else {
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        sessionFields(in: draft.sessionList)
-                            .padding(3)
-                            .onGeometryChange(for: CGFloat.self) { geometry in
-                                geometry.size.height
-                            } action: { height in
-                                fieldsHeight = height
-                            }
-                    }
-                    .frame(height: min(168, fieldsHeight ?? 168))
-                    .scrollBounceBehavior(.basedOnSize)
-                    .onChange(of: addedSession, initial: true) { _, added in
-                        guard let added else { return }
-                        scroll.scrollTo(added, anchor: .bottom)
-                        focusedName = added
-                        addedSession = nil
-                    }
-                }
-                .id(draft.sessionList)
             }
-
-            HStack(spacing: 8) {
-                Button {
-                    addedSession = draft.addSession()
-                } label: {
-                    Label("Add session", systemImage: "plus")
-                }
-                .graphiteButton(.quiet)
-                .disabled(!draft.canAddSession)
-
-                Spacer(minLength: 0)
-
-                SessionTemplateControls(templates: $sessionTemplates, sessions: draft.sessions) { template in
-                    focusedName = nil
-                    draft.applyTemplate(template)
-                }
-            }
-
-            if draft.applyScope == .entireWeek {
-                Text(draft.sessions.isEmpty ? "Clears sessions for all days." : "Replaces schedules for all days.")
-                    .font(.caption)
-                    .foregroundStyle(Graphite.muted)
+            if !draft.allDay {
+                Divider()
+                scheduleFields
             }
 
             let scheduleToSave = draft.scheduleToSave
@@ -207,11 +175,91 @@ struct ScheduleEditor: View {
                 Button("Cancel", action: cancel)
                     .graphiteButton(.quiet)
                     .keyboardShortcut(.cancelAction)
-                Button(draft.applyScope == .entireWeek ? "Apply to entire week" : "Save schedule", action: saveSchedule)
+                Button(!draft.allDay && draft.applyScope == .entireWeek ? "Apply to entire week" : "Save schedule", action: saveSchedule)
                     .graphiteButton(.primary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!scheduleToSave.isValid)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var scheduleFields: some View {
+        Text("Regular workdays").font(.headline)
+        HStack(spacing: 4) {
+            ForEach(Workday.allCases, id: \.self) { day in
+                Toggle(String(day.title.prefix(3)), isOn: Binding(
+                    get: { draft.workdays.contains(day) },
+                    set: { enabled in
+                        if enabled { draft.workdays.insert(day) }
+                        else { draft.workdays.remove(day) }
+                    }
+                ))
+                .toggleStyle(WorkdayCheckboxStyle())
+                .accessibilityLabel(day.title)
+            }
+        }
+        DaysOffEditor(daysOff: $draft.daysOff)
+        Divider()
+        scopeControls
+
+        if draft.applyScope == .editedDays {
+            dayBar
+            if !draft.workdays.contains(draft.day) {
+                Text("\(draft.day.title) is excluded from your quota plan.")
+                    .font(.caption)
+                    .foregroundStyle(Graphite.muted)
+            }
+        }
+
+        if draft.sessions.isEmpty {
+            Text("No sessions")
+                .font(.callout)
+                .foregroundStyle(Graphite.muted)
+        } else {
+            ScrollViewReader { scroll in
+                ScrollView {
+                    sessionFields(in: draft.sessionList)
+                        .padding(3)
+                        .onGeometryChange(for: CGFloat.self) { geometry in
+                            geometry.size.height
+                        } action: { height in
+                            fieldsHeight = height
+                        }
+                }
+                .frame(height: min(168, fieldsHeight ?? 168))
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: addedSession, initial: true) { _, added in
+                    guard let added else { return }
+                    scroll.scrollTo(added, anchor: .bottom)
+                    focusedName = added
+                    addedSession = nil
+                }
+            }
+            .id(draft.sessionList)
+        }
+
+        HStack(spacing: 8) {
+            Button {
+                addedSession = draft.addSession()
+            } label: {
+                Label("Add session", systemImage: "plus")
+            }
+            .graphiteButton(.quiet)
+            .disabled(!draft.canAddSession)
+
+            Spacer(minLength: 0)
+
+            SessionTemplateControls(templates: $sessionTemplates, sessions: draft.sessions) { template in
+                focusedName = nil
+                draft.applyTemplate(template)
+            }
+        }
+
+        if draft.applyScope == .entireWeek {
+            Text(draft.sessions.isEmpty ? "Clears sessions for all days." : "Replaces schedules for all days.")
+                .font(.caption)
+                .foregroundStyle(Graphite.muted)
         }
     }
 

@@ -106,7 +106,7 @@ internal sealed class TickerApplication
     {
         var now = DateTimeOffset.UtcNow;
         if (now - lastRefresh >= TimeSpan.FromMinutes(2)
-            || (!demo && CurrentData(now).Pace?.CurrentSession is not null))
+            || (!demo && (state.Preferences.AllDay || CurrentData(now).Pace?.CurrentSession is not null)))
         {
             _ = RefreshAsync(force: false);
         }

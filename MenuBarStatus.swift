@@ -46,7 +46,7 @@ struct MenuBarSummary {
         let now = data.isDemo ? data.quota?.observedAt ?? now : now
         let showsRemaining = display == .left
 
-        if focus == .weekly {
+        if focus == .weekly || data.pace?.allDay == true {
             guard let quota = data.quota else { return Self(period: "Weekly quota", progress: nil) }
             let action = PaceAction.weekly(pace: data.pace, quota: quota, now: now)
             return Self(period: "Weekly quota", progress: QuotaProgress(

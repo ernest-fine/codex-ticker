@@ -12,15 +12,15 @@ internal sealed record TrayQuotaReading(
 
     public static TrayQuotaReading Make(DashboardData data, DateTimeOffset now, bool showWeekly, bool showUsed)
     {
-        if (showWeekly)
+        if (showWeekly || data.Pace?.AllDay == true)
         {
             const string period = "Weekly quota";
             if (data.Quota is not { } quota || !ValidAmount(quota.UsedPercent) || quota.ObservedAt > now)
                 return Unavailable(period, "Waiting for a current quota reading");
 
             bool stale = !IsFresh(quota, now);
-            double? target = data.Pace is { Sessions.Count: > 0 } pace && double.IsFinite(pace.TargetPercent)
-                ? pace.TargetPercent : null;
+            double? target = data.Pace?.WeeklyTarget is double weekly && double.IsFinite(weekly)
+                ? weekly : null;
             string? note = stale ? $"Last reading {Stamp(quota.ObservedAt)}" : null;
             return Reading(period, quota.UsedPercent, target, showUsed, stale, note);
         }

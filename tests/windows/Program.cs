@@ -11,6 +11,8 @@ internal static class ScheduleChecks
     {
         (string Name, Action Check)[] checks =
         [
+            ("All-day pacing keeps a reserve without attributing usage to sessions", PlansAllDay),
+            ("Session shares respect the weekly usage target", PlansReserve),
             ("Legacy schedules retain their hours on every day", ReadsLegacySchedule),
             ("Named shared sessions remain the default for every day", ReadsNamedSchedule),
             ("Per-day and empty overrides survive local JSON storage", RoundTripsDayOverrides),
@@ -293,6 +295,57 @@ internal static class ScheduleChecks
         draft.SelectScope(ScheduleScope.EditedDays);
         Equal("Edited", draft.Sessions.Single().Name, "Weekly apply leaves the day draft alone");
         Equal(session, restored.Sessions.Single(), "Editing the draft leaves the saved template alone");
+    }
+
+    private static void PlansAllDay()
+    {
+        var legacy = JsonSerializer.Deserialize<Preferences>("{}")!;
+        Assert(!legacy.AllDay && legacy.BudgetPercent == 100, "Existing profiles keep their defaults.");
+        var now = WindowStart.AddHours(1);
+        var target = new ManualResetTarget(now.AddHours(1), Reset);
+        var original = legacy with { AllDay = true, BudgetPercent = 90, Workdays = [], ResetTarget = target };
+        var saved = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(original))!;
+        var quota = new QuotaSample(now, Reset, 10080, 88);
+        var earlier = quota with { ObservedAt = now.AddMinutes(-30), UsedPercent = 86 };
+        var telemetry = new Telemetry(quota, null, [earlier], null, [], "Test", null);
+        var data = Planner.Calculate(telemetry, [earlier], saved, now);
+        var pace = data.Pace!;
+        Assert(pace.AllDay && pace.Sessions.Count == 0 && pace.CurrentSession is null &&
+            data.Guidance is null && data.SessionDelta is null && data.SessionWarning is null, "No sessions in all-day mode.");
+        Near(45, pace.WeeklyTarget, "Halfway to an earlier manual reset");
+        Near(1, pace.RemainingWorkHours, "Continuous remaining time");
+        Near(92, pace.ProjectedPercent, "Forecast includes time outside sessions");
+        Assert(data.WeeklyWarning?.Recommendation.Contains("50%") == true, "Cut applies to future usage.");
+        var tray = TrayQuotaReading.Make(data, now, false, false);
+        Near(0.55, tray.Marker, "Weekly target remaining");
+        Near(0.12, tray.Amount, "Actual weekly quota remaining");
+        var notice = Planner.ImmediateWarnings(quota, pace, now).Single();
+        Assert(notice.Detail.Contains("90% weekly target"), "Weekly target notice");
+        foreach (int percent in new[] { 90, 100 })
+        {
+            var reached = telemetry with { Quota = quota with { UsedPercent = percent } };
+            var result = Planner.Calculate(reached, [], saved, now);
+            var alert = Planner.ImmediateWarnings(reached.Quota, result.Pace, now).Single();
+            Equal(percent == 90, alert.Key == notice.Key, "Account limit alerts remain independent");
+            Equal(percent == 100 ? "Weekly limit reached" : "Weekly target reached", result.Status, "Personal and account limits");
+        }
+    }
+
+    private static void PlansReserve()
+    {
+        var now = WindowStart.AddMinutes(30);
+        var quota = new QuotaSample(now, Reset, 10080, 10);
+        var telemetry = new Telemetry(quota, null, [], null, [], "Test", null);
+        var preferences = new Preferences
+        {
+            Schedule = WorkSchedule.FromSessions([Session(1, "Shift", 540, 660)]),
+            Workdays = [DayOfWeek.Monday], BudgetPercent = 95
+        };
+        var pace = Planner.Calculate(telemetry, [], preferences, now).Pace!;
+        Near(47.5, pace.Sessions.First().TargetPercent, "Clipped session share");
+        Near(95, pace.Sessions.Last().CumulativeTargetPercent, "Last session target");
+        Near(23.75, pace.WeeklyTarget, "Target by now");
+        Near(37.5, pace.SessionRoomToTarget, "Session room");
     }
 
     private static void ClipsQuotaWindow()

@@ -4,6 +4,8 @@ namespace CodexTicker;
 
 internal static class Planner
 {
+    private readonly record struct WorkInterval(DateTimeOffset Start, DateTimeOffset End);
+
     private static readonly TimeSpan QuotaFreshness = TimeSpan.FromMinutes(45);
     private static readonly TimeSpan NotificationFreshness = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan NotificationHorizon = TimeSpan.FromMinutes(30);
@@ -56,6 +58,14 @@ internal static class Planner
 
         if (pace is null) yield break;
 
+        if (quota.UsedPercent >= pace.BudgetPercent)
+        {
+            yield return MakeWarning(quota, "Pause to keep your reserve",
+                $"You’ve reached your {pace.BudgetPercent}% weekly target.", pace.PlanEndsAt, budgetPercent: pace.BudgetPercent)
+                with { Title = "Weekly target reached" };
+            yield break;
+        }
+
         var imminent = new List<(TimeSpan UntilTarget, BudgetWarning Warning)>();
         if (pace.CurrentSession is { } session && session.Start <= now && now < session.End
             && pace.SessionRoomToTarget is double room)
@@ -81,7 +91,7 @@ internal static class Planner
             && exhaustion >= now && exhaustion - now <= NotificationHorizon)
         {
             var untilTarget = exhaustion - now;
-            imminent.Add((untilTarget, ForecastWarning(quota, untilTarget, pace.PlanEndsAt)));
+            imminent.Add((untilTarget, ForecastWarning(quota, untilTarget, pace.PlanEndsAt, budgetPercent: pace.BudgetPercent)));
         }
 
         foreach (var candidate in imminent.OrderBy(candidate => candidate.UntilTarget)
@@ -90,12 +100,13 @@ internal static class Planner
     }
 
     private static BudgetWarning ForecastWarning(
-        QuotaSample quota, TimeSpan untilTarget, DateTimeOffset deadline, WorkSession? session = null)
+        QuotaSample quota, TimeSpan untilTarget, DateTimeOffset deadline, WorkSession? session = null, int budgetPercent = 100)
     {
         int minutes = Math.Max(1, (int)Math.Ceiling(untilTarget.TotalMinutes));
-        string target = session is null ? "the weekly limit" : "your session target";
+        string target = session is not null ? "your session target"
+            : budgetPercent == 100 ? "the weekly limit" : $"your {budgetPercent}% weekly target";
         return MakeWarning(quota, "Run fewer turns or pause non-urgent work.",
-            $"At this pace, you could reach {target} in about {minutes} min.", deadline, session) with { Title = "Slow down on Codex" };
+            $"At this pace, you could reach {target} in about {minutes} min.", deadline, session, budgetPercent) with { Title = "Slow down on Codex" };
     }
 
     public static string ActionLabel(SessionAction action, bool weeklyRisk) => action switch
@@ -120,14 +131,19 @@ internal static class Planner
     {
         var windowStart = quota.ResetsAt.AddMinutes(-quota.WindowMinutes);
         var schedule = preferences.Schedule.IsValid ? preferences.Schedule : WorkSchedule.Standard;
-        var sessions = WorkPlan(windowStart, planEndsAt, schedule, preferences.Workdays);
-        double elapsed = WorkSeconds(sessions, windowStart, now);
-        double remaining = WorkSeconds(sessions, now, planEndsAt);
+        int budgetPercent = preferences.BudgetPercent;
+        WorkSession[] sessions = preferences.AllDay ? []
+            : WorkPlan(windowStart, planEndsAt, schedule, preferences.Workdays, budgetPercent);
+        WorkInterval[] intervals = preferences.AllDay && windowStart < planEndsAt
+            ? [new(windowStart, planEndsAt)]
+            : sessions.Select(session => new WorkInterval(session.Start, session.End)).ToArray();
+        double elapsed = WorkSeconds(intervals, windowStart, now);
+        double remaining = WorkSeconds(intervals, now, planEndsAt);
         double total = elapsed + remaining;
-        double target = total > 0 ? 100 * elapsed / total : 0;
+        double target = total > 0 ? budgetPercent * elapsed / total : 0;
         double remainingHours = remaining / 3600;
         var samples = CurrentSamples(history, quota, windowStart, now);
-        double? recentRate = RecentWorkRate(samples, sessions, now);
+        double? recentRate = RecentWorkRate(samples, intervals, now);
         double? projection = remainingHours > 0 ? quota.UsedPercent + recentRate * remainingHours : null;
         var session = sessions.FirstOrDefault(candidate => candidate.Start <= now && now < candidate.End);
         double? room = session is null ? null : session.CumulativeTargetPercent - quota.UsedPercent;
@@ -172,7 +188,7 @@ internal static class Planner
 
         return new Pace(
             planEndsAt, sessions, session, target, remainingHours, recentRate,
-            projection, EstimatedExhaustion(sessions, now, quota.UsedPercent, recentRate),
+            projection, EstimatedExhaustion(intervals, now, quota.UsedPercent, budgetPercent, recentRate),
             SessionRoomToTarget: room,
             SessionProjectedRoomToTarget: projectedRoom,
             SessionBudget: budget,
@@ -180,7 +196,8 @@ internal static class Planner
             SessionUsed: sessionUsed,
             SessionStartInferred: inferred,
             PartialSince: partialSince,
-            SessionStatus: EvaluateSession(room, sessionUsed ?? partialUsed, sessionTarget ?? partialTarget));
+            SessionStatus: EvaluateSession(room, sessionUsed ?? partialUsed, sessionTarget ?? partialTarget),
+            AllDay: preferences.AllDay, BudgetPercent: budgetPercent);
     }
 
     private static SessionPaceStatus? EvaluateSession(double? room, double? used, double? target)
@@ -199,10 +216,10 @@ internal static class Planner
             return new SessionGuidance(SessionAction.CheckUsage, null, false);
         }
 
-        bool weeklyRisk = quota.UsedPercent >= 100 || pace.ProjectedPercent is >= 100;
+        bool weeklyRisk = quota.UsedPercent >= pace.BudgetPercent || pace.ProjectedPercent >= pace.BudgetPercent;
         var status = pace.SessionStatus;
         SessionAction action;
-        if (quota.UsedPercent >= 100 || status == SessionPaceStatus.BudgetUsed)
+        if (quota.UsedPercent >= pace.BudgetPercent || status == SessionPaceStatus.BudgetUsed)
         {
             action = SessionAction.Pause;
         }
@@ -232,7 +249,7 @@ internal static class Planner
     }
 
     private static WorkSession[] WorkPlan(
-        DateTimeOffset start, DateTimeOffset end, WorkSchedule schedule, IReadOnlyList<DayOfWeek> workdays)
+        DateTimeOffset start, DateTimeOffset end, WorkSchedule schedule, IReadOnlyList<DayOfWeek> workdays, int budgetPercent)
     {
         if (start >= end || workdays.Count == 0) return [];
         var selectedDays = workdays.ToHashSet();
@@ -258,26 +275,26 @@ internal static class Planner
             double seconds = (interval.End - interval.Start).TotalSeconds;
             scheduledThroughEnd += seconds;
             sessions.Add(new WorkSession(interval.Start, interval.End,
-                100 * seconds / duration, 100 * scheduledThroughEnd / duration, interval.Template));
+                budgetPercent * seconds / duration, budgetPercent * scheduledThroughEnd / duration, interval.Template));
         }
 
         return sessions.ToArray();
     }
 
-    private static double WorkSeconds(IReadOnlyList<WorkSession> sessions, DateTimeOffset start, DateTimeOffset end)
+    private static double WorkSeconds(IReadOnlyList<WorkInterval> intervals, DateTimeOffset start, DateTimeOffset end)
     {
         double seconds = 0;
-        foreach (var session in sessions)
+        foreach (var interval in intervals)
         {
-            seconds += Math.Max(0, (Earlier(end, session.End) - Later(start, session.Start)).TotalSeconds);
+            seconds += Math.Max(0, (Earlier(end, interval.End) - Later(start, interval.Start)).TotalSeconds);
         }
 
         return seconds;
     }
 
-    private static double? RecentWorkRate(QuotaSample[] samples, IReadOnlyList<WorkSession> sessions, DateTimeOffset now)
+    private static double? RecentWorkRate(QuotaSample[] samples, IReadOnlyList<WorkInterval> intervals, DateTimeOffset now)
     {
-        if (samples.Length < 2 || WorkSeconds(sessions, samples[^1].ObservedAt, now) > 1800) return null;
+        if (samples.Length < 2 || WorkSeconds(intervals, samples[^1].ObservedAt, now) > 1800) return null;
         const double Horizon = 4 * 3600;
         double secondsObserved = 0;
         double usageObserved = 0;
@@ -285,10 +302,10 @@ internal static class Planner
         {
             var earlier = samples[index - 1];
             var later = samples[index];
-            double secondsSince = WorkSeconds(sessions, later.ObservedAt, now);
+            double secondsSince = WorkSeconds(intervals, later.ObservedAt, now);
             if (secondsSince >= Horizon) break;
             double duration = (later.ObservedAt - earlier.ObservedAt).TotalSeconds;
-            double scheduled = WorkSeconds(sessions, earlier.ObservedAt, later.ObservedAt);
+            double scheduled = WorkSeconds(intervals, earlier.ObservedAt, later.ObservedAt);
             double increase = later.UsedPercent - earlier.UsedPercent;
             // An increase across off-hours cannot be attributed to a scheduled shift.
             if (increase != 0 && duration - scheduled >= 1) continue;
@@ -300,17 +317,17 @@ internal static class Planner
     }
 
     private static DateTimeOffset? EstimatedExhaustion(
-        IReadOnlyList<WorkSession> sessions, DateTimeOffset now, double used, double? recentRate)
+        IReadOnlyList<WorkInterval> intervals, DateTimeOffset now, double used, double budget, double? recentRate)
     {
-        if (used >= 100) return now;
+        if (used >= budget) return now;
         if (recentRate is not double rate || rate <= 0) return null;
 
-        double secondsNeeded = (100 - used) * 3600 / rate;
-        foreach (var session in sessions)
+        double secondsNeeded = (budget - used) * 3600 / rate;
+        foreach (var interval in intervals)
         {
-            if (session.End <= now) continue;
-            var start = Later(now, session.Start);
-            double duration = (session.End - start).TotalSeconds;
+            if (interval.End <= now) continue;
+            var start = Later(now, interval.Start);
+            double duration = (interval.End - start).TotalSeconds;
             if (secondsNeeded <= duration) return start.AddSeconds(secondsNeeded);
             secondsNeeded -= duration;
         }
@@ -320,7 +337,7 @@ internal static class Planner
 
     private static BudgetWarning? SessionWarning(QuotaSample? quota, Pace? pace, SessionGuidance? guidance)
     {
-        if (quota is null || quota.UsedPercent >= 100 || pace?.CurrentSession is not { } session) return null;
+        if (quota is null || pace?.CurrentSession is not { } session || quota.UsedPercent >= pace.BudgetPercent) return null;
         if (guidance?.Action == SessionAction.Pause)
             return MakeWarning(quota, "Pause non-urgent turns until your next session",
                 "You’ve reached your session target.", session.End, session);
@@ -334,22 +351,24 @@ internal static class Planner
 
     private static BudgetWarning? WeeklyWarning(QuotaSample? quota, Pace? pace, DateTimeOffset now)
     {
-        if (quota is null || !HasFreshQuota(quota, now) || quota.UsedPercent >= 100
-            || pace?.ProjectedPercent is not double projected || projected < 100) return null;
+        if (quota is null || !HasFreshQuota(quota, now) || pace?.ProjectedPercent is not double projected
+            || quota.UsedPercent >= pace.BudgetPercent || projected < pace.BudgetPercent) return null;
 
         // Only future usage can be reduced. Round up so the recommended cut covers the excess.
         var recommendation = "Reduce your weekly usage rate.";
         if (pace.RecentRate is > 0 && pace.RemainingWorkHours > 0)
         {
-            var reduction = 100 * (projected - 100) / (pace.RecentRate.Value * pace.RemainingWorkHours);
+            var reduction = 100 * (projected - pace.BudgetPercent) / (pace.RecentRate.Value * pace.RemainingWorkHours);
             if (double.IsFinite(reduction) && reduction < 100)
                 recommendation = $"Reduce your weekly usage rate by about {QuotaDisplay.Percent(Math.Max(1, Math.Ceiling(reduction)))}.";
         }
         var deadline = pace.PlanEndsAt < quota.ResetsAt ? "your reset target" : "the scheduled reset";
-        var detail = pace.ExhaustionDate is { } exhaustion
+        var detail = pace.BudgetPercent < 100
+            ? $"At this pace, you could reach your {pace.BudgetPercent}% weekly target before {deadline}."
+            : pace.ExhaustionDate is { } exhaustion
             ? $"At this pace, your weekly quota may run out {WorkClock.Local(exhaustion):dddd 'at' HH:mm}."
             : $"At this pace, your weekly quota may run out by {deadline}.";
-        return MakeWarning(quota, recommendation, detail, pace.PlanEndsAt);
+        return MakeWarning(quota, recommendation, detail, pace.PlanEndsAt, budgetPercent: pace.BudgetPercent);
     }
 
     private static (string Status, string Recommendation, string Detail, bool Show) Recommend(
@@ -381,6 +400,10 @@ internal static class Planner
             return ("Weekly limit reached", recommendation,
                 "The latest account reading shows the weekly allowance at 100%.", true);
         }
+
+        if (pace is not null && quota.UsedPercent >= pace.BudgetPercent)
+            return ("Weekly target reached", "Pause to keep your reserve",
+                $"You’ve reached your {pace.BudgetPercent}% weekly target.", true);
 
         if (weeklyWarning is not null && pace?.SessionStatus != SessionPaceStatus.BudgetUsed)
             return ("Slow down this week", weeklyWarning.Recommendation, weeklyWarning.Detail, true);
@@ -421,13 +444,16 @@ internal static class Planner
     }
 
     private static BudgetWarning MakeWarning(
-        QuotaSample quota, string recommendation, string detail, DateTimeOffset deadline, WorkSession? session = null)
+        QuotaSample quota, string recommendation, string detail, DateTimeOffset deadline, WorkSession? session = null,
+        int budgetPercent = 100)
     {
         long reset = quota.ResetsAt.ToUnixTimeMilliseconds();
         var expiresAt = Earlier(quota.ResetsAt, deadline);
         if (session is null)
         {
-            return new BudgetWarning(FormattableString.Invariant($"weekly.{reset}"),
+            string key = budgetPercent == 100 ? FormattableString.Invariant($"weekly.{reset}")
+                : FormattableString.Invariant($"weekly.{reset}.{budgetPercent}");
+            return new BudgetWarning(key,
                 "Weekly Codex budget at risk", recommendation, detail, expiresAt);
         }
 

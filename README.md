@@ -14,9 +14,17 @@ Sign in to Codex on the computer where you’ll run the tracker.
 
 The Windows ZIP includes the files the app needs. Keep them with `CodexTicker.exe`. macOS may ask you to approve the app in Privacy & Security the first time you open it. [Apple’s first-launch guidance](https://support.apple.com/en-us/102445)
 
-Keep Codex Ticker running for background updates and notifications. Ticker checks local readings every 30 seconds during work sessions and refreshes about every two minutes outside them. Use **Refresh** to check manually. See the [Windows guide](windows/README.md) for tray controls and setup details.
+Keep Codex Ticker running for background updates and notifications. Ticker checks local readings every 30 seconds during work sessions or while **I work all day** is on and refreshes about every two minutes outside them. Use **Refresh** to check manually. See the [Windows guide](windows/README.md) for tray controls and setup details.
 
 ## Plan your quota
+
+Open **Edit schedule** on macOS or **Schedule → Weekly pacing** on Windows.
+
+- Turn on **I work all day** to spread your weekly target evenly across every hour until reset, including nights, weekends and days off. Ticker shows weekly usage without assigning it to sessions. Turn it off to return to your saved schedule.
+- Set **Weekly usage target** from 1% to 100%. For example, 95% leaves 5% in reserve. Ticker divides the target across scheduled hours so the last session ends at 95% used. With all-day pacing, the target applies at reset. An earlier manual reset target shortens either plan.
+- Both settings affect pacing and alerts. Your actual quota and Codex limits stay the same. Existing schedules default to 100% with all-day pacing off.
+
+### Read and adjust your plan
 
 - Use **Used** or **Left** to choose how the app shows quota and targets.
 - Choose **Session** or **Weekly** in the quota card. Session shows the change since the previous reading as a percentage of your session quota when both readings are available. On macOS, the Session view uses the share of weekly quota planned for that session. Using more than planned leaves less for the next session. In **Used**, unused quota from earlier sessions shows up as **Carryover credit** until it’s spent. The dashboard and menu bar show remaining credit as a blue segment before the scheduled quota, with the target marker on the scheduled portion. **25% credit** is equivalent to **125% Left**.
