@@ -108,6 +108,9 @@ jobs:
                   $image.Save((Join-Path $env:RUNNER_TEMP "Codex-Ticker-Windows-Preview.png"), [System.Drawing.Imaging.ImageFormat]::Png)
                 } finally { $image.Dispose() }
               } catch { Write-Warning "Preview capture was unavailable: $_" }
+              # Use Windows PowerShell for the desktop .NET UI Automation assemblies.
+              powershell.exe -NoProfile -File tests/windows/ScheduleDialog.ps1 -WindowHandle ($app.MainWindowHandle.ToInt64())
+              if ($LASTEXITCODE -ne 0) { throw "Schedule dialog check failed." }
             }
           } finally {
             if (-not $app.HasExited) { Stop-Process -Id $app.Id }

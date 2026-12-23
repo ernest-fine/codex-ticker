@@ -38,8 +38,6 @@ internal sealed class MainWindow : Window
     private readonly ToggleButton weeklyMode = new() { Content = "Weekly" };
     private readonly StackPanel periodSelector;
     private readonly Border planCard;
-    private readonly MenuFlyoutItem editSessions;
-    private readonly Button workdays = new() { Content = "Work days" };
     private readonly Grid planGrid = new() { ColumnSpacing = 1, RowSpacing = 1 };
     private readonly ScrollViewer planScroller;
     private readonly StackPanel heroContent = new() { Spacing = 12 };
@@ -114,23 +112,23 @@ internal sealed class MainWindow : Window
         weeklyMode.Click += (_, _) => SetHeroMode(true);
         refresh.Click += (_, _) => RefreshRequested?.Invoke();
 
-        var settings = new Button { Content = "Schedule" };
-        workdays.Click += async (_, _) => await RunDialogAsync(EditWorkdaysAsync);
+        var schedule = new Button { Content = "Edit schedule" };
+        schedule.Click += async (_, _) => await RunDialogAsync(EditScheduleAsync);
+        var more = new Button { Content = new SymbolIcon(Symbol.More) };
+        AutomationProperties.SetName(more, "More options");
+        ToolTipService.SetToolTip(more, "More options");
         var menu = new MenuFlyout();
-        AddMenuItem(menu, "Weekly pacing…", EditPacingAsync);
-        editSessions = AddMenuItem(menu, "Edit sessions…", EditSessionsAsync);
-        menu.Items.Add(new MenuFlyoutSeparator());
         var test = new MenuFlyoutItem { Text = "Send test notification" };
         test.Click += (_, _) => TestNotificationRequested?.Invoke();
         menu.Items.Add(test);
-        settings.Flyout = menu;
+        more.Flyout = menu;
 
         var title = Text("Codex Ticker", 27, strong: true);
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         AutomationProperties.SetHeadingLevel(heroTitle, AutomationHeadingLevel.Level2);
         ToolTipService.SetToolTip(refresh, "Check for the latest Codex usage");
 
-        var header = Header(Stack(3, title, timestamp), settings, workdays, refresh);
+        var header = Header(Stack(3, title, timestamp), schedule, refresh, more);
         periodSelector = ModeSelector("Quota period", sessionMode, weeklyMode);
         var heroHeader = Header(Stack(3, heroTitle, heroSubtitle),
             periodSelector, ModeSelector("Quota view", used, left));
@@ -172,8 +170,7 @@ internal sealed class MainWindow : Window
         Set(activity, data.RecentActivity);
         Set(source, data.Source);
         RenderHero();
-        periodSelector.Visibility = planCard.Visibility = workdays.Visibility = editSessions.Visibility =
-            preferences.AllDay ? Visibility.Collapsed : Visibility.Visible;
+        periodSelector.Visibility = planCard.Visibility = preferences.AllDay ? Visibility.Collapsed : Visibility.Visible;
         if (!preferences.AllDay) RenderPlan(data, now);
     }
 
@@ -611,24 +608,12 @@ internal sealed class MainWindow : Window
             planGrid.ColumnDefinitions[index].Width = new GridLength(otherWidth);
     }
 
-    private async Task EditPacingAsync(XamlRoot xamlRoot)
+    private async Task EditScheduleAsync(XamlRoot xamlRoot)
     {
-        var result = await SettingsDialogs.EditPacingAsync(xamlRoot, preferences);
-        if (result is { } plan)
-            PreferencesChanged?.Invoke(preferences with { AllDay = plan.AllDay, BudgetPercent = plan.BudgetPercent });
-    }
-
-    private async Task EditSessionsAsync(XamlRoot xamlRoot)
-    {
-        var schedule = await SettingsDialogs.EditSessionsAsync(xamlRoot, preferences, CurrentTime(),
-            templates => PreferencesChanged?.Invoke(preferences with { SessionTemplates = templates }));
-        if (schedule is not null) PreferencesChanged?.Invoke(preferences with { Schedule = schedule });
-    }
-
-    private async Task EditWorkdaysAsync(XamlRoot xamlRoot)
-    {
-        var workdays = await SettingsDialogs.EditWorkdaysAsync(xamlRoot, preferences.Workdays);
-        if (workdays is not null) PreferencesChanged?.Invoke(preferences with { Workdays = workdays });
+        var draft = new ScheduleDraft(preferences, CurrentTime());
+        if (await SettingsDialogs.EditScheduleAsync(xamlRoot, draft, CurrentTime, preferences.SessionTemplates,
+                templates => PreferencesChanged?.Invoke(preferences with { SessionTemplates = templates })))
+            PreferencesChanged?.Invoke(draft.ApplyTo(preferences));
     }
 
     private async Task EditResetTargetAsync(XamlRoot xamlRoot)
@@ -648,14 +633,6 @@ internal sealed class MainWindow : Window
             target = new ManualResetTarget(saved, current.ResetsAt);
         }
         PreferencesChanged?.Invoke(preferences with { ResetTarget = target });
-    }
-
-    private MenuFlyoutItem AddMenuItem(MenuFlyout menu, string label, Func<XamlRoot, Task> show)
-    {
-        var item = new MenuFlyoutItem { Text = label };
-        item.Click += async (_, _) => await RunDialogAsync(show);
-        menu.Items.Add(item);
-        return item;
     }
 
     private async Task RunDialogAsync(Func<XamlRoot, Task> show)

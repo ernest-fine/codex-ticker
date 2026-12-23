@@ -305,6 +305,7 @@ internal sealed class LocalStateStore
                         Schedule = preferences.Schedule is { IsValid: true } ? preferences.Schedule : WorkSchedule.Standard,
                         SessionTemplates = (preferences.SessionTemplates ?? []).Where(template => template is { IsValid: true })
                             .DistinctBy(template => template.Name, StringComparer.OrdinalIgnoreCase).ToArray(),
+                        DaysOff = preferences.DaysOff?.Distinct().Order().ToArray() ?? [],
                         Workdays = preferences.Workdays?.Where(day => Enum.IsDefined(day)).Distinct().ToArray()
                             ?? Preferences.StandardWorkdays.ToArray(),
                     };

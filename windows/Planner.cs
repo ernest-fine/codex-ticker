@@ -130,10 +130,9 @@ internal static class Planner
         DateTimeOffset planEndsAt, DateTimeOffset now)
     {
         var windowStart = quota.ResetsAt.AddMinutes(-quota.WindowMinutes);
-        var schedule = preferences.Schedule.IsValid ? preferences.Schedule : WorkSchedule.Standard;
         int budgetPercent = preferences.BudgetPercent;
         WorkSession[] sessions = preferences.AllDay ? []
-            : WorkPlan(windowStart, planEndsAt, schedule, preferences.Workdays, budgetPercent);
+            : WorkPlan(windowStart, planEndsAt, preferences);
         WorkInterval[] intervals = preferences.AllDay && windowStart < planEndsAt
             ? [new(windowStart, planEndsAt)]
             : sessions.Select(session => new WorkInterval(session.Start, session.End)).ToArray();
@@ -249,15 +248,17 @@ internal static class Planner
     }
 
     private static WorkSession[] WorkPlan(
-        DateTimeOffset start, DateTimeOffset end, WorkSchedule schedule, IReadOnlyList<DayOfWeek> workdays, int budgetPercent)
+        DateTimeOffset start, DateTimeOffset end, Preferences preferences)
     {
-        if (start >= end || workdays.Count == 0) return [];
-        var selectedDays = workdays.ToHashSet();
+        if (start >= end || preferences.Workdays.Length == 0) return [];
+        var schedule = preferences.Schedule.IsValid ? preferences.Schedule : WorkSchedule.Standard;
+        int budgetPercent = preferences.BudgetPercent;
+        var selectedDays = preferences.Workdays.ToHashSet();
         var intervals = new List<(DateTimeOffset Start, DateTimeOffset End, SessionTemplate Template)>();
 
         for (var day = WorkClock.Day(start); WorkClock.At(day, 0) < end; day = day.AddDays(1))
         {
-            if (!selectedDays.Contains(day.DayOfWeek)) continue;
+            if (!selectedDays.Contains(day.DayOfWeek) || preferences.DaysOff.Contains(day)) continue;
 
             foreach (var template in schedule.EntriesOn(day.DayOfWeek).OrderBy(template => template.StartMinute))
             {

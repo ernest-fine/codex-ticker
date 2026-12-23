@@ -9,51 +9,139 @@ namespace CodexTicker;
 
 internal static class SettingsDialogs
 {
-    private static readonly DayOfWeek[] Days =
-    [
-        DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
-        DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday
-    ];
-
-    public static async Task<(bool AllDay, int BudgetPercent)?> EditPacingAsync(XamlRoot root, Preferences preferences)
+    public static async Task<bool> EditScheduleAsync(XamlRoot root, ScheduleDraft draft, Func<DateTimeOffset> now,
+        SavedSessionTemplate[] templates, Action<SavedSessionTemplate[]> saveTemplates)
     {
-        var allDay = new ToggleSwitch { Header = "I work all day", IsOn = preferences.AllDay };
+        var allDay = new ToggleSwitch
+        {
+            IsOn = draft.AllDay, OnContent = "I work all day", OffContent = "I work all day"
+        };
+        AutomationProperties.SetName(allDay, "I work all day");
+        var tabs = new TabView
+        {
+            IsAddTabButtonVisible = false, CanDragTabs = false, CanReorderTabs = false,
+            Height = Math.Clamp(root.Size.Height - 300, 220, 360)
+        };
+        AutomationProperties.SetName(tabs, "Schedule settings");
+        var notice = Message();
+        var body = new StackPanel { Spacing = 8, Width = Math.Clamp(root.Size.Width - 100, 240, 480) };
+        body.Children.Add(allDay);
+        body.Children.Add(tabs);
+        body.Children.Add(notice);
+        var dialog = Create(root, "Edit schedule", "Save", body);
+
+        var budget = ScheduleTab("Budget", BudgetFields(draft, allDay));
+
+        void Validate()
+        {
+            bool valid = draft.CanSave;
+            dialog.IsPrimaryButtonEnabled = valid;
+            string? message = null;
+            if (!valid)
+            {
+                var schedule = draft.ScheduleToSave;
+                var days = ScheduleDraft.Days.Where(day => !WorkSchedule.FromSessions(schedule.EntriesOn(day)).IsValid);
+                string section = draft.Scope == ScheduleScope.EntireWeek ? "Sessions"
+                    : $"Sessions for {string.Join(", ", days.Select(DayName))}";
+                message = $"Check {section}. Give each session a name and valid hours that don’t overlap.";
+            }
+            else if (draft.AllDay && !Equals(tabs.SelectedItem, budget))
+                message = "Turn off “I work all day” to edit your schedule.";
+            else if (!draft.AllDay && draft.Scope == ScheduleScope.EntireWeek)
+                message = draft.Sessions.Count == 0 ? "Saving clears sessions for all days." : "Saving replaces sessions for all days.";
+            SetMessage(notice, message);
+        }
+
+        var sessions = ScheduleTab("Sessions", SessionFields(draft, templates, saveTemplates, Validate, out var updateDays));
+        var workdays = ScheduleTab("Workdays", WorkdayFields(draft, now, updateDays));
+        tabs.TabItems.Add(workdays);
+        tabs.TabItems.Add(sessions);
+        tabs.TabItems.Add(budget);
+        tabs.SelectedItem = draft.AllDay ? budget : workdays;
+
+        void UpdateMode()
+        {
+            draft.AllDay = allDay.IsOn;
+            // Keep both tabs navigable so the saved schedule remains visible in all-day mode.
+            ((ScrollViewer)workdays.Content).IsEnabled = !draft.AllDay;
+            ((ScrollViewer)sessions.Content).IsEnabled = !draft.AllDay;
+            Validate();
+        }
+        allDay.Toggled += (_, _) => UpdateMode();
+        tabs.SelectionChanged += (_, _) => Validate();
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            Validate();
+            args.Cancel = !dialog.IsPrimaryButtonEnabled;
+        };
+        UpdateMode();
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    private static TabViewItem ScheduleTab(string name, FrameworkElement fields)
+    {
+        var page = new ScrollViewer
+        {
+            Content = fields, Padding = new Thickness(4, 12, 4, 4),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        var tab = new TabViewItem { Header = name, IsClosable = false, Content = page };
+        AutomationProperties.SetName(tab, name);
+        return tab;
+    }
+
+    private static StackPanel BudgetFields(ScheduleDraft draft, ToggleSwitch allDay)
+    {
         var target = new Slider
         {
-            Header = "Weekly usage target", Minimum = 1, Maximum = 100,
-            StepFrequency = 1, Value = preferences.BudgetPercent
+            Minimum = 1, Maximum = 100, StepFrequency = 1, Value = draft.BudgetPercent
         };
+        var percent = new NumberBox
+        {
+            Minimum = 1, Maximum = 100, SmallChange = 1, Value = draft.BudgetPercent,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        AutomationProperties.SetName(target, "Weekly usage target");
+        AutomationProperties.SetName(percent, "Weekly usage target in percent");
         var explanation = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var reserve = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var body = new StackPanel { Spacing = 12 };
-        body.Children.Add(allDay);
+        body.Children.Add(new TextBlock { Text = "Weekly usage target", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         body.Children.Add(explanation);
         body.Children.Add(target);
+        var amountRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        amountRow.Children.Add(percent);
+        amountRow.Children.Add(new TextBlock { Text = "%", VerticalAlignment = VerticalAlignment.Center });
+        body.Children.Add(amountRow);
         body.Children.Add(reserve);
 
-        void Update()
+        void Update(double value)
         {
-            explanation.Text = allDay.IsOn
-                ? "Ticker tracks weekly usage around the clock. Turn this off to use your saved schedule again."
-                : "Weekly pacing follows your saved workdays and sessions.";
-            int percent = (int)Math.Round(target.Value);
+            int amount = double.IsFinite(value) ? (int)Math.Clamp(Math.Round(value), 1, 100) : draft.BudgetPercent;
+            draft.BudgetPercent = amount;
+            if (target.Value != amount) target.Value = amount;
+            if (percent.Value != amount) percent.Value = amount;
             string end = allDay.IsOn ? "reset" : "the end of the last session";
-            reserve.Text = $"Plan to use {percent}% by {end} and leave {100 - percent}% in reserve.";
+            explanation.Text = $"How much of your weekly quota do you plan to use by {end}?";
+            reserve.Text = amount == 100 ? "Your plan uses the full weekly quota."
+                : $"Your plan leaves {100 - amount}% in reserve.";
         }
-        allDay.Toggled += (_, _) => Update();
-        target.ValueChanged += (_, _) => Update();
-        Update();
-        var dialog = Create(root, "Weekly pacing", "Save", body);
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
-        return (allDay.IsOn, (int)Math.Round(target.Value));
+        allDay.Toggled += (_, _) => Update(draft.BudgetPercent);
+        target.ValueChanged += (_, args) => Update(args.NewValue);
+        percent.ValueChanged += (_, args) => Update(args.NewValue);
+        Update(draft.BudgetPercent);
+        return body;
     }
 
-    public static async Task<WorkSchedule?> EditSessionsAsync(
-        XamlRoot root, Preferences preferences, DateTimeOffset now, Action<SavedSessionTemplate[]> saveTemplates)
+    private static string DayName(DayOfWeek day) => CultureInfo.CurrentCulture.DateTimeFormat.GetDayName(day);
+
+    private static StackPanel SessionFields(ScheduleDraft draft, SavedSessionTemplate[] savedTemplates,
+        Action<SavedSessionTemplate[]> saveTemplates, Action validate, out Action updateDays)
     {
-        var workdays = preferences.Workdays;
-        var draft = new ScheduleDraft(preferences.Schedule, workdays, now);
-        var body = new StackPanel { Spacing = 12 };
+        var body = new StackPanel { Spacing = 10 };
         var editedDays = new ToggleButton { Content = "Edited days", IsChecked = true };
         var entireWeek = new ToggleButton { Content = "Entire week" };
         var scope = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -64,30 +152,18 @@ internal static class SettingsDialogs
         var dayBar = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
         AutomationProperties.SetName(dayBar, "Day");
         var offDay = Message();
-        var fields = new ScrollViewer
-        {
-            MaxHeight = 300,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            HorizontalScrollMode = ScrollMode.Disabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-        };
+        var fields = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var add = new Button { Content = "Add session" };
-        var templates = new SessionTemplateControls(preferences.SessionTemplates, () => draft.Sessions, saveTemplates);
+        var templates = new SessionTemplateControls(savedTemplates, () => draft.Sessions, saveTemplates);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         actions.Children.Add(add);
         actions.Children.Add(templates.SaveButton);
         actions.Children.Add(templates.ApplyButton);
-        var weekNote = Message();
-        var error = Message(reserveSpace: true);
         body.Children.Add(scope);
         body.Children.Add(dayBar);
         body.Children.Add(offDay);
         body.Children.Add(fields);
         body.Children.Add(actions);
-        body.Children.Add(weekNote);
-        body.Children.Add(error);
-        var dialog = Create(root, "Edit sessions", "Save schedule", body);
         var dayButtons = new Dictionary<DayOfWeek, ToggleButton>();
         Action<double>? layoutFields = null;
         body.SizeChanged += (_, args) =>
@@ -98,23 +174,25 @@ internal static class SettingsDialogs
             layoutFields?.Invoke(width);
         };
 
-        string DayName(DayOfWeek day) => CultureInfo.CurrentCulture.DateTimeFormat.GetDayName(day);
-
-        bool Validate()
+        void UpdateDays()
         {
-            var proposed = draft.ScheduleToSave;
-            bool valid = proposed.IsValid;
-            dialog.IsPrimaryButtonEnabled = valid;
+            foreach (var (day, button) in dayButtons)
+            {
+                string name = DayName(day);
+                string label = draft.Workdays.Contains(day) ? name : $"{name}, excluded from your quota plan";
+                AutomationProperties.SetName(button, label);
+                ToolTipService.SetToolTip(button, label);
+            }
+            SetMessage(offDay, draft.Scope == ScheduleScope.EditedDays && !draft.Workdays.Contains(draft.Day)
+                ? $"{DayName(draft.Day)} is excluded from your quota plan." : null);
+        }
+        updateDays = UpdateDays;
+
+        void Validate()
+        {
             add.IsEnabled = draft.CanAddSession;
             templates.UpdateAvailability();
-            string? validation = valid ? null : "Give each session a name and valid hours that don’t overlap.";
-            if (!valid && draft.Scope == ScheduleScope.EditedDays)
-            {
-                var invalid = Days.Where(day => !WorkSchedule.FromSessions(proposed.EntriesOn(day)).IsValid);
-                validation = $"Check {string.Join(", ", invalid.Select(DayName))}. {validation}";
-            }
-            error.Text = validation ?? string.Empty;
-            return valid;
+            validate();
         }
 
         void Update(Guid id, Func<SessionTemplate, SessionTemplate> update, ScheduleList list)
@@ -130,12 +208,7 @@ internal static class SettingsDialogs
             entireWeek.IsChecked = wholeWeek;
             dayBar.Visibility = wholeWeek ? Visibility.Collapsed : Visibility.Visible;
             foreach (var (day, button) in dayButtons) button.IsChecked = day == draft.Day;
-            SetMessage(offDay, !wholeWeek && !workdays.Contains(draft.Day)
-                ? $"{DayName(draft.Day)} is excluded from your quota plan." : null);
-            SetMessage(weekNote, wholeWeek
-                ? draft.Sessions.Count == 0 ? "Clears sessions for all days." : "Replaces schedules for all days."
-                : null);
-            dialog.PrimaryButtonText = wholeWeek ? "Apply to entire week" : "Save schedule";
+            UpdateDays();
             var list = draft.ActiveList;
             var sessions = draft.SessionsIn(list);
             if (sessions.Count == 0)
@@ -248,10 +321,8 @@ internal static class SettingsDialogs
             Validate();
         }
 
-        for (int index = 0; index < Days.Length; index++)
+        foreach (var day in ScheduleDraft.Days)
         {
-            var day = Days[index];
-            var name = DayName(day);
             var button = new ToggleButton
             {
                 Content = CultureInfo.CurrentCulture.DateTimeFormat.GetAbbreviatedDayName(day),
@@ -259,8 +330,6 @@ internal static class SettingsDialogs
                 MinWidth = 0,
                 Padding = new Thickness(5, 8, 5, 8)
             };
-            AutomationProperties.SetName(button, workdays.Contains(day) ? name : $"{name}, excluded from your quota plan");
-            ToolTipService.SetToolTip(button, workdays.Contains(day) ? name : $"{name} is excluded from your quota plan.");
             button.Click += (_, _) =>
             {
                 draft.SelectDay(day);
@@ -289,57 +358,84 @@ internal static class SettingsDialogs
             draft.ApplyTemplate(template);
             Render();
         };
-        dialog.PrimaryButtonClick += (_, args) => args.Cancel = !Validate();
         Render();
-        return await dialog.ShowAsync() == ContentDialogResult.Primary ? draft.ScheduleToSave : null;
+        return body;
     }
 
-    public static async Task<DayOfWeek[]?> EditWorkdaysAsync(XamlRoot root, IReadOnlyList<DayOfWeek> workdays)
+    private static StackPanel WorkdayFields(ScheduleDraft draft, Func<DateTimeOffset> now, Action updateDays)
     {
-        var grid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
-        var options = Days.Select(day =>
-        {
-            var name = CultureInfo.CurrentCulture.DateTimeFormat.GetDayName(day);
-            var label = new TextBlock { Text = name, FontSize = 15, TextWrapping = TextWrapping.Wrap };
-            var check = new TextBlock { Text = "✓", FontSize = 16, HorizontalAlignment = HorizontalAlignment.Right };
-            AutomationProperties.SetAccessibilityView(check, AccessibilityView.Raw);
-            var content = new Grid { ColumnSpacing = 6 };
-            content.ColumnDefinitions.Add(new ColumnDefinition());
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            Place(content, label, 0, 0);
-            Place(content, check, 0, 1);
-
-            var tile = new ToggleButton
-            {
-                Content = content,
-                IsChecked = workdays.Contains(day),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                MinHeight = 40,
-                Padding = new Thickness(9, 6, 9, 6),
-            };
-            AutomationProperties.SetName(tile, name);
-            tile.Checked += (_, _) => RenderSelection();
-            tile.Unchecked += (_, _) => RenderSelection();
-            RenderSelection();
-            grid.Children.Add(tile);
-            return tile;
-
-            void RenderSelection()
-            {
-                check.Visibility = tile.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-                label.FontWeight = tile.IsChecked == true ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
-            }
-        }).ToArray();
-        ArrangeDays(grid, 2, 1, 304);
-
         var body = new StackPanel { Spacing = 12 };
-        body.Children.Add(new TextBlock { Text = "Choose which days count toward your quota plan.", FontSize = 15, TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(new TextBlock { Text = "Regular workdays", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        var grid = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
+        foreach (var day in ScheduleDraft.Days)
+        {
+            var option = new CheckBox
+            {
+                Content = CultureInfo.CurrentCulture.DateTimeFormat.GetAbbreviatedDayName(day),
+                IsChecked = draft.Workdays.Contains(day), MinWidth = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            AutomationProperties.SetName(option, DayName(day));
+            option.Checked += (_, _) => { draft.Workdays.Add(day); updateDays(); };
+            option.Unchecked += (_, _) => { draft.Workdays.Remove(day); updateDays(); };
+            grid.Children.Add(option);
+        }
+        ArrangeDays(grid, 4, 2, 320);
         body.Children.Add(grid);
 
-        var dialog = Create(root, "Work days", "Save work days", body);
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
-        return Days.Where((_, index) => options[index].IsChecked == true).ToArray();
+        var picker = new CalendarDatePicker
+        {
+            Header = "Days off", PlaceholderText = "Add day off…",
+            MinDate = WorkClock.At(WorkClock.Day(now()), 0), MinWidth = 0
+        };
+        var feedback = Message();
+        var upcoming = new StackPanel { Spacing = 4 };
+        body.Children.Add(picker);
+        body.Children.Add(feedback);
+        body.Children.Add(upcoming);
+
+        void RenderDaysOff()
+        {
+            upcoming.Children.Clear();
+            // Past dates still affect the elapsed share of the current quota window.
+            var today = WorkClock.Day(now());
+            foreach (var day in draft.DaysOff.Where(day => day >= today).Order())
+            {
+                var row = new Grid { ColumnSpacing = 8 };
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                string date = day.ToString("D", CultureInfo.CurrentCulture);
+                Place(row, new TextBlock { Text = date, TextWrapping = TextWrapping.Wrap,
+                    VerticalAlignment = VerticalAlignment.Center }, 0, 0);
+                var remove = new Button { Content = new SymbolIcon(Symbol.Delete) };
+                AutomationProperties.SetName(remove, $"Remove day off on {date}");
+                ToolTipService.SetToolTip(remove, "Remove day off");
+                remove.Click += (_, _) =>
+                {
+                    draft.DaysOff.Remove(day);
+                    SetMessage(feedback, null);
+                    RenderDaysOff();
+                };
+                Place(row, remove, 0, 1);
+                upcoming.Children.Add(row);
+            }
+        }
+
+        picker.DateChanged += (_, _) =>
+        {
+            if (picker.Date is not { } selected) return;
+            var day = DateOnly.FromDateTime(selected.Date);
+            picker.Date = null;
+            if (day < WorkClock.Day(now())) SetMessage(feedback, "Choose today or a future date.");
+            else if (!draft.DaysOff.Add(day)) SetMessage(feedback, "This date is already a day off.");
+            else
+            {
+                SetMessage(feedback, null);
+                RenderDaysOff();
+            }
+        };
+        RenderDaysOff();
+        return body;
     }
 
     public static async Task<(bool Applied, DateTimeOffset? Target)> EditResetTargetAsync(
@@ -435,7 +531,7 @@ internal static class SettingsDialogs
             for (int i = 0; i < grid.Children.Count; i++)
             {
                 if (i % columns == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                var button = (ToggleButton)grid.Children[i];
+                var button = (FrameworkElement)grid.Children[i];
                 Grid.SetRow(button, i / columns);
                 Grid.SetColumn(button, i % columns);
             }

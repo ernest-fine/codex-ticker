@@ -99,6 +99,7 @@ internal sealed record Preferences
     public WorkSchedule Schedule { get; init; } = WorkSchedule.Standard;
     public SavedSessionTemplate[] SessionTemplates { get; init; } = [];
     public DayOfWeek[] Workdays { get; init; } = [.. StandardWorkdays];
+    public DateOnly[] DaysOff { get; init; } = [];
     public ManualResetTarget? ResetTarget { get; init; }
     public bool ShowUsed { get; init; }
     public bool AllDay { get; init; }
