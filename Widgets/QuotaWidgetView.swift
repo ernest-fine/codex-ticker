@@ -116,6 +116,8 @@ struct QuotaWidgetView: View {
                         metric(session.showsRemaining ? "Session left" : "Session used",
                                percent(max(0, session.displayedAmount) * 100))
                     }
+                } else if snapshot.allDay == true {
+                    metric("Weekly target", percent(snapshot.budgetPercent ?? 100))
                 } else {
                     Text("Outside work hours").foregroundStyle(.secondary)
                 }
@@ -127,7 +129,7 @@ struct QuotaWidgetView: View {
                     }
                 }
                 if let projected = snapshot.projected {
-                    metric("Est. weekly use", percent(projected), tint: projected >= 100 ? .orange : .primary)
+                    metric("Est. weekly use", percent(projected), tint: projected >= (snapshot.budgetPercent ?? 100) ? .orange : .primary)
                 } else {
                     Text("No forecast yet").foregroundStyle(.secondary)
                 }

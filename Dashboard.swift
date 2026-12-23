@@ -37,7 +37,7 @@ struct DashboardData {
     }
 
     func adviceLabel(for focus: HeroFocus) -> String {
-        if let quota, quota.usedPercent >= 100 { return status }
+        if let quota, quota.usedPercent >= (pace?.budgetPercent ?? 100) { return status }
         guard let warning = adviceWarning(for: focus) else { return "Pacing advice" }
         return warning.isWeekly ? "Weekly advice" : "Session advice"
     }
@@ -117,7 +117,7 @@ struct Dashboard: View {
                     .foregroundStyle(Graphite.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let pace = data.pace {
+            if let pace = data.pace, !schedule.allDay {
                 workPlan(pace, now: now)
             }
             DashboardFooter(activity: data.recentActivity, source: data.source)
@@ -130,7 +130,7 @@ struct Dashboard: View {
         case .sessions:
             ScheduleEditor(draft: sessionsDraft, sessionTemplates: $sessionTemplates,
                            cancel: { activeEditor = nil }) {
-                changeSchedule($0, sessionsDraft.workdays)
+                changeSchedule($0, $0.allDay ? workdays : sessionsDraft.workdays)
                 activeEditor = nil
             }
         case .resetTarget:
@@ -198,11 +198,11 @@ struct Dashboard: View {
             Spacer(minLength: 0)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
-                    focusPicker
+                    if !schedule.allDay { focusPicker }
                     quotaView
                 }
                 VStack(alignment: .trailing, spacing: 6) {
-                    focusPicker
+                    if !schedule.allDay { focusPicker }
                     quotaView
                 }
             }
@@ -217,6 +217,12 @@ struct Dashboard: View {
     }
 
     private func heroSubtitle(session: WorkSession?, now: Date) -> String? {
+        if schedule.allDay {
+            return "All day · \(schedule.budgetPercent)% weekly target"
+        }
+        if heroFocus == .weekly, schedule.budgetPercent < 100 {
+            return "\(schedule.budgetPercent)% weekly target"
+        }
         if heroFocus == .session, let session {
             return "Ends at \(DashboardFormat.time(session.end)) · \(DashboardFormat.timeRemaining(until: session.end, now: now)) left"
         }
@@ -268,7 +274,7 @@ struct Dashboard: View {
         HStack(spacing: 8) {
             Button("Edit schedule", systemImage: "calendar") { openEditor(.sessions) }
                 .graphiteButton(.accented(Graphite.sessionsAccent))
-                .help("Edit recurring workdays, session hours and days off")
+                .help("Edit weekly usage target, workdays, session hours and days off")
 
             resetTargetButton
 
@@ -562,7 +568,7 @@ private struct HeroRecommendation: View {
                 Text(warning?.recommendation ?? data.recommendation)
                     .font(.system(size: 18, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
-                if (data.quota?.usedPercent ?? 0) < 100 &&
+                if (data.quota?.usedPercent ?? 0) < (data.pace?.budgetPercent ?? 100) &&
                     (focus != .session || data.guidance?.action != .pause || warning?.isWeekly == true) {
                     Text(warning?.detail ?? data.recommendationDetail)
                         .font(.system(size: 16))
@@ -707,12 +713,13 @@ private struct WeeklyQuotaContent: View {
                     Text(warning.detail)
                 }
             case .pause:
-                Text("You’ve reached your weekly quota limit.")
+                Text(quota.usedPercent >= 100 ? "You’ve reached your weekly quota limit." : data.recommendationDetail)
             case .checkUsage:
                 Text(quota.resetsAt <= now ? "The quota window ended. Refresh for a new reading."
                      : "Refresh to see your current weekly pace.")
             case .awaitingReadings:
-                Text("Waiting for more usage readings during work hours.")
+                Text(pace?.allDay == true ? "Waiting for more usage readings."
+                     : "Waiting for more usage readings during work hours.")
             case .offHours:
                 Text(usesManualResetTarget ? "No more work is scheduled before your manual reset target."
                      : "No work hours are scheduled before your next reset.")
@@ -1386,7 +1393,7 @@ enum DashboardFormat {
     }
 
     static func weeklyTarget(for pace: Pace?) -> Double? {
-        pace.flatMap { $0.sessions.isEmpty ? nil : $0.targetPercent }
+        pace.flatMap { $0.allDay || !$0.sessions.isEmpty ? $0.targetPercent : nil }
     }
 
     static func hours(_ value: Double) -> String {

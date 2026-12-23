@@ -7,19 +7,40 @@ internal readonly record struct ScheduleList(ScheduleScope Scope, DayOfWeek Day)
 internal sealed class ScheduleDraft
 {
     private const int LastMinuteOfDay = 1439;
-    private static readonly DayOfWeek[] Days =
-    [
-        DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
-        DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday
-    ];
+    public static IReadOnlyList<DayOfWeek> Days { get; } = Array.AsReadOnly<DayOfWeek>(
+        [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
+         DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday]);
     private WorkSchedule editedSchedule;
     private SessionTemplate[]? sharedSessions;
 
-    public ScheduleDraft(WorkSchedule schedule, IReadOnlyList<DayOfWeek> workdays, DateTimeOffset now)
+    public ScheduleDraft(Preferences preferences, DateTimeOffset now)
     {
-        editedSchedule = schedule;
-        var today = WorkClock.Local(now).DayOfWeek;
-        Day = workdays.Contains(today) ? today : Days.FirstOrDefault(workdays.Contains, today);
+        editedSchedule = preferences.Schedule;
+        Workdays = preferences.Workdays.ToHashSet();
+        DaysOff = preferences.DaysOff.ToHashSet();
+        AllDay = preferences.AllDay;
+        BudgetPercent = preferences.BudgetPercent;
+        var today = WorkClock.Day(now).DayOfWeek;
+        Day = Workdays.Contains(today) ? today : Days.FirstOrDefault(Workdays.Contains, today);
+    }
+
+    public HashSet<DayOfWeek> Workdays { get; }
+    public HashSet<DateOnly> DaysOff { get; }
+    public bool AllDay { get; set; }
+    public int BudgetPercent { get; set; }
+    public bool CanSave => AllDay || ScheduleToSave.IsValid;
+
+    // Merge only schedule settings into the latest preferences. A refresh may have retired a reset target.
+    public Preferences ApplyTo(Preferences current)
+    {
+        var updated = current with { AllDay = AllDay, BudgetPercent = BudgetPercent };
+        if (AllDay) return updated;
+        return updated with
+        {
+            Schedule = ScheduleToSave,
+            Workdays = Days.Where(Workdays.Contains).ToArray(),
+            DaysOff = DaysOff.Order().ToArray()
+        };
     }
 
     public DayOfWeek Day { get; private set; }

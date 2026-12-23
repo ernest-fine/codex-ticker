@@ -14,6 +14,8 @@ struct WidgetSnapshot: Codable, Equatable, Sendable {
     let session: QuotaProgress?
     let projected: Double?
     let nextBoundary: Date?
+    var allDay: Bool?
+    var budgetPercent: Double?
 
     var primary: QuotaProgress? { focus == .session ? session : weekly }
 

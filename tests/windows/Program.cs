@@ -11,6 +11,11 @@ internal static class ScheduleChecks
     {
         (string Name, Action Check)[] checks =
         [
+            ("The schedule draft commits all tabs together and preserves unrelated preferences", SavesScheduleTabs),
+            ("All-day mode preserves the saved schedule and hidden edits stay in the draft", IgnoresHiddenEdits),
+            ("A day off only excludes its date and preserves elapsed quota history", ExcludesOneDate),
+            ("All-day pacing keeps a reserve without attributing usage to sessions", PlansAllDay),
+            ("Session shares respect the weekly usage target", PlansReserve),
             ("Legacy schedules retain their hours on every day", ReadsLegacySchedule),
             ("Named shared sessions remain the default for every day", ReadsNamedSchedule),
             ("Per-day and empty overrides survive local JSON storage", RoundTripsDayOverrides),
@@ -233,7 +238,10 @@ internal static class ScheduleChecks
     private static void KeepsScopeDrafts()
     {
         var original = WorkSchedule.FromSessions([Session(1, "Original", 540, 660)]);
-        var draft = new ScheduleDraft(original, [DayOfWeek.Monday, DayOfWeek.Tuesday], WindowStart);
+        var draft = new ScheduleDraft(new Preferences
+        {
+            Schedule = original, Workdays = [DayOfWeek.Monday, DayOfWeek.Tuesday]
+        }, WindowStart);
         draft.SelectDay(DayOfWeek.Tuesday);
         var tuesdayList = draft.ActiveList;
         var id = draft.Sessions.Single().Id;
@@ -280,7 +288,7 @@ internal static class ScheduleChecks
         Equal("Late shift", restored.Name, "Template name survives storage");
         Equal(session, restored.Sessions.Single(), "Session details survive storage");
 
-        var draft = new ScheduleDraft(original.Schedule, [DayOfWeek.Tuesday], WindowStart);
+        var draft = new ScheduleDraft(original with { Workdays = [DayOfWeek.Tuesday] }, WindowStart);
         draft.ApplyTemplate(restored);
         Equal(session, draft.ScheduleToSave.EntriesOn(DayOfWeek.Tuesday).Single(), "Template replaces the selected day");
         Assert(draft.ScheduleToSave.EntriesOn(DayOfWeek.Monday).SequenceEqual(original.Schedule.EntriesOn(DayOfWeek.Monday)),
@@ -293,6 +301,133 @@ internal static class ScheduleChecks
         draft.SelectScope(ScheduleScope.EditedDays);
         Equal("Edited", draft.Sessions.Single().Name, "Weekly apply leaves the day draft alone");
         Equal(session, restored.Sessions.Single(), "Editing the draft leaves the saved template alone");
+    }
+
+    private static void SavesScheduleTabs()
+    {
+        var original = JsonSerializer.Deserialize<Preferences>("{}")!;
+        Assert(original.DaysOff.Length == 0, "Older profiles start without exceptions.");
+        var draft = new ScheduleDraft(original, WindowStart);
+        draft.Workdays.Remove(DayOfWeek.Monday);
+        draft.DaysOff.Add(Monday.AddDays(2));
+        draft.SelectDay(DayOfWeek.Tuesday);
+        var list = draft.ActiveList;
+        var session = draft.Sessions[0];
+        draft.UpdateSession(session.Id, item => item with { Name = "  " }, list);
+        draft.SelectDay(DayOfWeek.Friday);
+        draft.BudgetPercent = 95;
+        Assert(!draft.CanSave, "An invalid session blocks Save even on another day or tab.");
+        draft.UpdateSession(session.Id, item => item with { Name = " Focus " }, list);
+        Assert(draft.CanSave, "The corrected draft is valid.");
+        Assert(original.Workdays.Contains(DayOfWeek.Monday) && original.DaysOff.Length == 0 &&
+            original.Schedule.EntriesOn(DayOfWeek.Tuesday)[0] == session && original.BudgetPercent == 100,
+            "Discarding the draft leaves the stored preferences untouched.");
+
+        var latest = original with { ShowUsed = true, ResetTarget = new ManualResetTarget(Reset.AddHours(-1), Reset) };
+        var saved = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(draft.ApplyTo(latest)))!;
+        Assert(!saved.Workdays.Contains(DayOfWeek.Monday), "Workday selection survives saving.");
+        Equal(Monday.AddDays(2), saved.DaysOff.Single(), "Date exception survives saving");
+        Equal("Focus", saved.Schedule.EntriesOn(DayOfWeek.Tuesday)[0].Name, "Session edit survives saving");
+        Equal(95, saved.BudgetPercent, "Weekly target survives saving");
+        Assert(saved.ShowUsed && saved.ResetTarget == latest.ResetTarget, "Refresh changes survive Save.");
+    }
+
+    private static void IgnoresHiddenEdits()
+    {
+        var original = new Preferences { Workdays = [DayOfWeek.Monday], DaysOff = [Monday] };
+        var draft = new ScheduleDraft(original, WindowStart);
+        draft.SelectScope(ScheduleScope.EntireWeek);
+        draft.Workdays.Clear();
+        draft.DaysOff.Clear();
+        draft.UpdateSession(draft.Sessions[0].Id, entry => entry with { Name = "" }, draft.ActiveList);
+        draft.AllDay = true;
+        draft.BudgetPercent = 90;
+        Assert(draft.CanSave, "Hidden invalid hours do not block all-day pacing.");
+        var saved = draft.ApplyTo(original);
+        Equal(original with { AllDay = true, BudgetPercent = 90 }, saved, "All-day edits preserve the saved schedule");
+        draft.AllDay = false;
+        Assert(!draft.CanSave && draft.Workdays.Count == 0 && draft.DaysOff.Count == 0,
+            "Switching back restores the pending draft and validation.");
+    }
+
+    private static void ExcludesOneDate()
+    {
+        var now = WindowStart.AddMinutes(30);
+        var quota = new QuotaSample(now, Reset, 10080, 10);
+        var telemetry = new Telemetry(quota, null, [], null, [], "Test", null);
+        var original = new Preferences
+        {
+            Schedule = WorkSchedule.FromSessions([Session(1, "Shift", 540, 660)]),
+            Workdays = [DayOfWeek.Monday], BudgetPercent = 90
+        };
+        Pace Plan(Preferences prefs) => Planner.Calculate(telemetry, [], prefs, now).Pace!;
+        var draft = new ScheduleDraft(original, now);
+        var nextMonday = Monday.AddDays(7);
+        draft.DaysOff.Add(nextMonday);
+        draft.DaysOff.Add(nextMonday);
+        var saved = draft.ApplyTo(original);
+        Equal(1, saved.DaysOff.Length, "Only one exception for a repeated date");
+        var holiday = Plan(saved);
+        Equal(Monday, WorkClock.Day(holiday.Sessions.Single().Start), "The first Monday is still scheduled");
+        Near(90, holiday.CurrentSession?.TargetPercent, "The holiday share goes to the remaining session");
+        Near(0.5, holiday.RemainingWorkHours, "Time left excludes the holiday");
+        draft.DaysOff.Remove(nextMonday);
+        Equal(2, Plan(draft.ApplyTo(original)).Sessions.Count, "Removing a day off restores both Mondays");
+        var past = new ScheduleDraft(original with { DaysOff = [Monday] }, now.AddDays(1));
+        Equal(nextMonday, WorkClock.Day(Plan(past.ApplyTo(original)).Sessions.Single().Start),
+            "Saving later in the window still excludes a past day off");
+        Near(167.5, Plan(saved with { AllDay = true }).RemainingWorkHours, "Continuous pacing ignores days off");
+    }
+
+    private static void PlansAllDay()
+    {
+        var legacy = JsonSerializer.Deserialize<Preferences>("{}")!;
+        Assert(!legacy.AllDay && legacy.BudgetPercent == 100, "Existing profiles keep their defaults.");
+        var now = WindowStart.AddHours(1);
+        var target = new ManualResetTarget(now.AddHours(1), Reset);
+        var original = legacy with { AllDay = true, BudgetPercent = 90, Workdays = [], ResetTarget = target };
+        var saved = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(original))!;
+        var quota = new QuotaSample(now, Reset, 10080, 88);
+        var earlier = quota with { ObservedAt = now.AddMinutes(-30), UsedPercent = 86 };
+        var telemetry = new Telemetry(quota, null, [earlier], null, [], "Test", null);
+        var data = Planner.Calculate(telemetry, [earlier], saved, now);
+        var pace = data.Pace!;
+        Assert(pace.AllDay && pace.Sessions.Count == 0 && pace.CurrentSession is null &&
+            data.Guidance is null && data.SessionDelta is null && data.SessionWarning is null, "No sessions in all-day mode.");
+        Near(45, pace.WeeklyTarget, "Halfway to an earlier manual reset");
+        Near(1, pace.RemainingWorkHours, "Continuous remaining time");
+        Near(92, pace.ProjectedPercent, "Forecast includes time outside sessions");
+        Assert(data.WeeklyWarning?.Recommendation.Contains("50%") == true, "Cut applies to future usage.");
+        var tray = TrayQuotaReading.Make(data, now, false, false);
+        Near(0.55, tray.Marker, "Weekly target remaining");
+        Near(0.12, tray.Amount, "Actual weekly quota remaining");
+        var notice = Planner.ImmediateWarnings(quota, pace, now).Single();
+        Assert(notice.Detail.Contains("90% weekly target"), "Weekly target notice");
+        foreach (int percent in new[] { 90, 100 })
+        {
+            var reached = telemetry with { Quota = quota with { UsedPercent = percent } };
+            var result = Planner.Calculate(reached, [], saved, now);
+            var alert = Planner.ImmediateWarnings(reached.Quota, result.Pace, now).Single();
+            Equal(percent == 90, alert.Key == notice.Key, "Account limit alerts remain independent");
+            Equal(percent == 100 ? "Weekly limit reached" : "Weekly target reached", result.Status, "Personal and account limits");
+        }
+    }
+
+    private static void PlansReserve()
+    {
+        var now = WindowStart.AddMinutes(30);
+        var quota = new QuotaSample(now, Reset, 10080, 10);
+        var telemetry = new Telemetry(quota, null, [], null, [], "Test", null);
+        var preferences = new Preferences
+        {
+            Schedule = WorkSchedule.FromSessions([Session(1, "Shift", 540, 660)]),
+            Workdays = [DayOfWeek.Monday], BudgetPercent = 95
+        };
+        var pace = Planner.Calculate(telemetry, [], preferences, now).Pace!;
+        Near(47.5, pace.Sessions.First().TargetPercent, "Clipped session share");
+        Near(95, pace.Sessions.Last().CumulativeTargetPercent, "Last session target");
+        Near(23.75, pace.WeeklyTarget, "Target by now");
+        Near(37.5, pace.SessionRoomToTarget, "Session room");
     }
 
     private static void ClipsQuotaWindow()

@@ -5,6 +5,9 @@ import Foundation
 struct WorkScheduleTests {
     static func main() throws {
         try migratesSharedSessions()
+        sharesOneDraftAcrossScheduleTabs()
+        try pacesContinuouslyWithoutSessions()
+        checksBudgetWarnings()
         laysOutCalendarMonths()
         try skipsOnlyTheSelectedFriday()
         try keepsDayEditsIndependent()
@@ -22,7 +25,7 @@ struct WorkScheduleTests {
         sessionChangeUsesTheLatestReadingWithinTheSession()
         sessionChangeSkipsMissingStaleAndResetReadings()
         try retainsManualResetTargetAcrossRefresh()
-        print("18 pacing and schedule tests passed")
+        print("21 pacing and schedule tests passed")
     }
 
     static func retainsManualResetTargetAcrossRefresh() throws {
@@ -110,6 +113,7 @@ struct WorkScheduleTests {
             {"morningStart":540,"morningEnd":720,"afternoonStart":780,"afternoonEnd":1020}
             """.utf8)
         let schedule = try JSONDecoder().decode(WorkSchedule.self, from: legacy)
+        precondition(!schedule.allDay && schedule.budgetPercent == 100)
         precondition(schedule.sessions(on: .monday).map(\.startMinute) == [540, 780])
         precondition(schedule.sessions(on: .tuesday) == schedule.sessions(on: .monday))
 
@@ -120,6 +124,38 @@ struct WorkScheduleTests {
         ])
         let restored = try JSONDecoder().decode(WorkSchedule.self, from: shared)
         precondition(restored.sessions(on: .friday) == WorkSchedule.standard.sessions(on: .friday))
+    }
+
+    static func sharesOneDraftAcrossScheduleTabs() {
+        let draft = ScheduleDraft()
+        let original = WorkSchedule.standard
+        let holiday = DateComponents(year: 2027, month: 1, day: 1)
+        draft.begin(original, workdays: [.monday])
+        precondition(draft.tab == .workdays)
+        draft.workdays.insert(.friday)
+        draft.daysOff.insert(holiday)
+        draft.tab = .sessions
+        draft.day = .friday
+        let id = draft.sessions[0].id
+        draft.setSessionField(\.name, to: "", id: id, in: draft.sessionList)
+        draft.tab = .budget
+        draft.budgetPercent = 95
+        precondition(!draft.scheduleToSave.isValid, "Hidden invalid sessions still block Save")
+        draft.tab = .sessions
+        precondition(draft.day == .friday && draft.sessions[0].name.isEmpty)
+        draft.setSessionField(\.name, to: "Focus", id: id, in: draft.sessionList)
+        draft.tab = .workdays
+        let saved = draft.scheduleToSave
+        precondition(saved.isValid && saved.sessions(on: .friday)[0].name == "Focus")
+        precondition(draft.workdays == [.monday, .friday] && saved.daysOff == [holiday])
+        precondition(saved.budgetPercent == 95)
+
+        // Reopening after Cancel starts from the stored schedule.
+        draft.begin(original, workdays: [.monday])
+        precondition(draft.scheduleToSave == original && draft.workdays == [.monday])
+        draft.allDay = true
+        draft.begin(draft.scheduleToSave, workdays: [.monday])
+        precondition(draft.tab == .budget && draft.allDay)
     }
 
     static func keepsDayEditsIndependent() throws {
@@ -184,6 +220,70 @@ struct WorkScheduleTests {
         precondition(pace.currentSession?.template.name == "Monday work")
         precondition(pace.targetPercent == 20)
         precondition(pace.remainingWorkHours == 4)
+
+        schedule.budgetPercent = 95
+        let reserved = calculatePace(quota: quota, history: [], now: now, schedule: schedule,
+                                     workdays: [.monday, .tuesday, .wednesday])
+        precondition(reserved.sessions.map(\.targetPercent) == [38, 57])
+        precondition(reserved.sessions.map(\.cumulativeTargetPercent) == [38, 95])
+        precondition(reserved.targetPercent == 19 && reserved.sessionRoomToTarget == 28)
+    }
+
+    static func pacesContinuouslyWithoutSessions() throws {
+        let now = WorkClock.calendar.date(from: DateComponents(year: 2026, month: 11, day: 22, minute: 15))!
+        let reset = now.addingTimeInterval(166 * 3600)
+        let target = ManualResetTarget(targetAt: now.addingTimeInterval(7200), windowResetsAt: reset)
+        let quota = QuotaSample(observedAt: now, resetsAt: reset, windowMinutes: 10080, usedPercent: 40)
+        let earlier = QuotaSample(observedAt: now.addingTimeInterval(-1800), resetsAt: reset,
+                                  windowMinutes: 10080, usedPercent: 39)
+        var saved = WorkSchedule.standard
+        saved.daysOff = [WorkClock.localDay(now)]
+        saved.setSessions([session("Late", 960, 1060)], on: .friday)
+        let draft = ScheduleDraft()
+        draft.begin(saved, workdays: [])
+        draft.selectScope(.entireWeek)
+        draft.daysOff.removeAll()
+        draft.allDay = true
+        draft.budgetPercent = 90
+        let restored = try JSONDecoder().decode(WorkSchedule.self, from: JSONEncoder().encode(draft.scheduleToSave))
+        let pace = calculatePace(quota: quota, history: [earlier], now: now, schedule: restored,
+                                 resetTarget: target, workdays: [])
+        precondition(pace.sessions.isEmpty && pace.currentSession == nil && pace.sessionUsageChange == nil)
+        precondition(sessionGuidance(for: pace, quota: quota, now: now) == nil)
+        precondition(pace.targetPercent == 45 && pace.remainingWorkHours == 2)
+        precondition(pace.recentRate == 2 && pace.projectedPercent == 44)
+        draft.begin(restored, workdays: [])
+        precondition(draft.allDay && draft.budgetPercent == 90)
+        draft.allDay = false
+        saved.budgetPercent = 90
+        precondition(draft.scheduleToSave == saved)
+        draft.selectScope(.entireWeek)
+        precondition(draft.scheduleToSave.budgetPercent == 90)
+    }
+
+    static func checksBudgetWarnings() {
+        var schedule = WorkSchedule.standard
+        schedule.allDay = true
+        schedule.budgetPercent = 90
+        let now = Date()
+        let reset = now.addingTimeInterval(3600)
+        func reading(_ used: Double, offset: Double = 0) -> QuotaSample {
+            QuotaSample(observedAt: now.addingTimeInterval(offset), resetsAt: reset, windowMinutes: 10080, usedPercent: used)
+        }
+        let quota = reading(88)
+        let pace = calculatePace(quota: quota, history: [reading(86, offset: -1800)], now: now, schedule: schedule)
+        precondition(pace.projectedPercent == 92 && pace.weeklyUsageReductionPercent == 50)
+        precondition(PaceAction.weekly(pace: pace, quota: quota, now: now) == .slowDown)
+        let notice = budgetNotification(for: pace, quota: quota, now: now)
+        precondition(notice?.isWeekly == true && notice?.detail.contains("90% weekly target") == true)
+        for used in [90.0, 100.0] {
+            let latest = reading(used)
+            let reached = calculatePace(quota: latest, history: [], now: now, schedule: schedule)
+            precondition(PaceAction.weekly(pace: reached, quota: latest, now: now) == .pause)
+            let warning = budgetNotification(for: reached, quota: latest, now: now)
+            precondition((warning?.identifier == notice?.identifier) == (used == 90))
+            precondition(warning?.title == (used == 100 ? "Codex weekly limit reached" : "Codex 90% weekly target reached"))
+        }
     }
 
     static func restoresAndAppliesSessionTemplateSnapshots() throws {

@@ -106,7 +106,7 @@ internal sealed class TickerApplication
     {
         var now = DateTimeOffset.UtcNow;
         if (now - lastRefresh >= TimeSpan.FromMinutes(2)
-            || (!demo && CurrentData(now).Pace?.CurrentSession is not null))
+            || (!demo && (state.Preferences.AllDay || CurrentData(now).Pace?.CurrentSession is not null)))
         {
             _ = RefreshAsync(force: false);
         }
@@ -305,6 +305,7 @@ internal sealed class LocalStateStore
                         Schedule = preferences.Schedule is { IsValid: true } ? preferences.Schedule : WorkSchedule.Standard,
                         SessionTemplates = (preferences.SessionTemplates ?? []).Where(template => template is { IsValid: true })
                             .DistinctBy(template => template.Name, StringComparer.OrdinalIgnoreCase).ToArray(),
+                        DaysOff = preferences.DaysOff?.Distinct().Order().ToArray() ?? [],
                         Workdays = preferences.Workdays?.Where(day => Enum.IsDefined(day)).Distinct().ToArray()
                             ?? Preferences.StandardWorkdays.ToArray(),
                     };

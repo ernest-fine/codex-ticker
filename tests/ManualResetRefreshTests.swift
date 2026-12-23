@@ -73,9 +73,17 @@ struct ManualResetRefreshTests {
             guard UserDefaults.standard.data(forKey: "manualResetTarget") != nil else {
                 throw Failure("An earlier account reset erased the saved target.")
             }
+            var schedule = store.schedule
+            schedule.allDay = true
+            schedule.budgetPercent = 95
+            store.changeSchedule(schedule, workdays: store.workdays)
             guard UserDefaults.standard.synchronize() else { throw Failure("Could not flush the test preferences.") }
         case "relaunch":
             try await refresh(store, fixture: fixture, observed: now.addingTimeInterval(4), reset: next)
+            guard store.schedule.allDay, store.schedule.budgetPercent == 95,
+                  store.data.pace?.sessions.isEmpty == true else {
+                throw Failure("Relaunch did not restore continuous pacing and the weekly target.")
+            }
             guard store.heroFocus == .weekly, store.targetDisplay == .used,
                   store.widgetSnapshot(at: Date())?.primary?.displayedAmount == 0.12 else {
                 throw Failure("The dashboard or widget lost the selected view across relaunch.")

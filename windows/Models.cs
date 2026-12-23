@@ -99,8 +99,16 @@ internal sealed record Preferences
     public WorkSchedule Schedule { get; init; } = WorkSchedule.Standard;
     public SavedSessionTemplate[] SessionTemplates { get; init; } = [];
     public DayOfWeek[] Workdays { get; init; } = [.. StandardWorkdays];
+    public DateOnly[] DaysOff { get; init; } = [];
     public ManualResetTarget? ResetTarget { get; init; }
     public bool ShowUsed { get; init; }
+    public bool AllDay { get; init; }
+    private readonly int budgetPercent = 100;
+    public int BudgetPercent
+    {
+        get => budgetPercent;
+        init => budgetPercent = value is >= 1 and <= 100 ? value : 100;
+    }
 
     public Preferences AfterQuotaRefresh(QuotaSample? observed, DateTimeOffset now)
     {
@@ -139,7 +147,11 @@ internal sealed record Pace(
     WorkSession? CurrentSession, double TargetPercent, double RemainingWorkHours,
     double? RecentRate, double? ProjectedPercent, DateTimeOffset? ExhaustionDate, double? SessionRoomToTarget,
     double? SessionProjectedRoomToTarget, double? SessionBudget, double? SessionTarget, double? SessionUsed,
-    bool SessionStartInferred, DateTimeOffset? PartialSince, SessionPaceStatus? SessionStatus);
+    bool SessionStartInferred, DateTimeOffset? PartialSince, SessionPaceStatus? SessionStatus,
+    bool AllDay = false, int BudgetPercent = 100)
+{
+    public double? WeeklyTarget => AllDay || Sessions.Count > 0 ? TargetPercent : null;
+}
 
 internal sealed record BudgetWarning(string Key, string Title, string Recommendation, string Detail, DateTimeOffset ExpiresAt);
 

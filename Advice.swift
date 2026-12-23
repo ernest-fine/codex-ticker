@@ -20,7 +20,7 @@ private func sessionUsageDetail(_ pace: Pace) -> String? {
 }
 
 private func sessionAdvice(for pace: Pace, quota: QuotaSample, action: PaceAction?) -> BudgetWarning? {
-    guard let session = pace.currentSession, quota.usedPercent < 100 else { return nil }
+    guard let session = pace.currentSession, quota.usedPercent < pace.budgetPercent else { return nil }
     if action == .pause {
         return BudgetWarning(scope: .session(session), reset: quota.resetsAt,
                              recommendation: "Pause non-urgent turns until your next session",
@@ -41,13 +41,15 @@ private func weeklyAdvice(for pace: Pace, quota: QuotaSample, now: Date) -> Budg
     } ?? "Reduce your weekly usage rate."
     let deadline = pace.planEndsAt < quota.resetsAt ? "your reset target" : "the scheduled reset"
     let forecast: String
-    if let date = pace.exhaustionDate, let day = Workday(rawValue: WorkClock.calendar.component(.weekday, from: date)) {
+    if pace.budgetPercent < 100 {
+        forecast = "At this pace, you could reach your \(DashboardFormat.percent(pace.budgetPercent)) weekly target before \(deadline)."
+    } else if let date = pace.exhaustionDate, let day = Workday(rawValue: WorkClock.calendar.component(.weekday, from: date)) {
         forecast = "At this pace, your weekly quota may run out \(day.title) at \(DashboardFormat.time(date))."
     } else {
         forecast = "At this pace, your weekly quota may run out by \(deadline)."
     }
-    return BudgetWarning(scope: .weekly, reset: quota.resetsAt, recommendation: recommendation,
-                         detail: forecast, deadline: pace.planEndsAt)
+    return BudgetWarning(scope: .weekly(Int(pace.budgetPercent)), reset: quota.resetsAt,
+                         recommendation: recommendation, detail: forecast, deadline: pace.planEndsAt)
 }
 
 func dashboardData(
@@ -125,6 +127,13 @@ func dashboardData(
             manualDeadline.map { "Manual reset target · \(DashboardFormat.dateTime($0))" }
                 ?? "Weekly quota resets \(DashboardFormat.dateTime(quota.resetsAt))",
             "The latest account reading shows the weekly allowance at 100%.",
+            .critical
+        )
+    } else if let quota, let pace, quota.usedPercent >= pace.budgetPercent {
+        (status, recommendation, detail, tone) = (
+            "Weekly target reached",
+            "Pause to keep your reserve",
+            "You’ve reached your \(DashboardFormat.percent(pace.budgetPercent)) weekly target.",
             .critical
         )
     } else if let quota, let pace, let weeklyWarning, guidance?.action != .pause {

@@ -26,6 +26,18 @@ struct WidgetTests {
             WidgetSnapshot.make(from: data, manualTarget: target, now: date, focus: focus, display: display)
         }
 
+        var continuous = WorkSchedule.standard
+        continuous.allDay = true
+        continuous.budgetPercent = 90
+        let allDay = dashboardData(telemetry: reading, history: reading.history, now: now, isRefreshing: false,
+                                   isDemo: false, schedule: continuous, resetTarget: manual)
+        let allDaySnapshot = capture(allDay, target: target, at: now)!
+        precondition(allDaySnapshot.focus == .weekly && allDaySnapshot.session == nil)
+        precondition(allDaySnapshot.weekly.target == 0.45 && allDaySnapshot.weekly.used == 0.2)
+        precondition(allDaySnapshot.allDay == true && allDaySnapshot.budgetPercent == 90)
+        let menu = MenuBarSummary.make(data: allDay, now: now, focus: .session, display: .used)
+        precondition(menu.progress == allDaySnapshot.primary && menu.period == "Weekly quota")
+        precondition(allDay.guidance == nil && allDay.sessionWarning == nil)
         let data = dashboard(manual)
         let snapshot = capture(data, target: target, at: now)!
         precondition(snapshot.observedAt == now && snapshot.weekly.used == 0.2)

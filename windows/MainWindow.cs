@@ -36,6 +36,8 @@ internal sealed class MainWindow : Window
     private readonly ToggleButton planLeft = new() { Content = "Left" };
     private readonly ToggleButton sessionMode = new() { Content = "Session" };
     private readonly ToggleButton weeklyMode = new() { Content = "Weekly" };
+    private readonly StackPanel periodSelector;
+    private readonly Border planCard;
     private readonly Grid planGrid = new() { ColumnSpacing = 1, RowSpacing = 1 };
     private readonly ScrollViewer planScroller;
     private readonly StackPanel heroContent = new() { Spacing = 12 };
@@ -66,7 +68,7 @@ internal sealed class MainWindow : Window
     public event Action? TestNotificationRequested;
     public event Action? QuotaFocusChanged;
 
-    public bool ShowsWeeklyQuota => showWeekly;
+    public bool ShowsWeeklyQuota => preferences.AllDay || showWeekly;
 
     public MainWindow(Preferences preferences)
     {
@@ -110,29 +112,30 @@ internal sealed class MainWindow : Window
         weeklyMode.Click += (_, _) => SetHeroMode(true);
         refresh.Click += (_, _) => RefreshRequested?.Invoke();
 
-        var settings = new Button { Content = "Schedule" };
-        var workdays = new Button { Content = "Work days" };
-        workdays.Click += async (_, _) => await RunDialogAsync(EditWorkdaysAsync);
+        var schedule = new Button { Content = "Edit schedule" };
+        schedule.Click += async (_, _) => await RunDialogAsync(EditScheduleAsync);
+        var more = new Button { Content = new SymbolIcon(Symbol.More) };
+        AutomationProperties.SetName(more, "More options");
+        ToolTipService.SetToolTip(more, "More options");
         var menu = new MenuFlyout();
-        AddMenuItem(menu, "Edit sessions…", EditSessionsAsync);
-        menu.Items.Add(new MenuFlyoutSeparator());
         var test = new MenuFlyoutItem { Text = "Send test notification" };
         test.Click += (_, _) => TestNotificationRequested?.Invoke();
         menu.Items.Add(test);
-        settings.Flyout = menu;
+        more.Flyout = menu;
 
         var title = Text("Codex Ticker", 27, strong: true);
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         AutomationProperties.SetHeadingLevel(heroTitle, AutomationHeadingLevel.Level2);
         ToolTipService.SetToolTip(refresh, "Check for the latest Codex usage");
 
-        var header = Header(Stack(3, title, timestamp), settings, workdays, refresh);
+        var header = Header(Stack(3, title, timestamp), schedule, refresh, more);
+        periodSelector = ModeSelector("Quota period", sessionMode, weeklyMode);
         var heroHeader = Header(Stack(3, heroTitle, heroSubtitle),
-            ModeSelector("Quota period", sessionMode, weeklyMode), ModeSelector("Quota view", used, left));
+            periodSelector, ModeSelector("Quota view", used, left));
         var mainCard = Card(Stack(15, heroHeader, heroContent, shortQuota, suggestion), hero, 22);
         var planTitle = Text("Work sessions", 19, strong: true);
         AutomationProperties.SetHeadingLevel(planTitle, AutomationHeadingLevel.Level2);
-        var planCard = Card(Stack(12, Pair(planTitle, ModeSelector("Work sessions quota view", planUsed, planLeft), 320),
+        planCard = Card(Stack(12, Pair(planTitle, ModeSelector("Work sessions quota view", planUsed, planLeft), 320),
             planEmpty, planScroller), panel, 17);
         var content = new Border
         {
@@ -167,7 +170,8 @@ internal sealed class MainWindow : Window
         Set(activity, data.RecentActivity);
         Set(source, data.Source);
         RenderHero();
-        RenderPlan(data, now);
+        periodSelector.Visibility = planCard.Visibility = preferences.AllDay ? Visibility.Collapsed : Visibility.Visible;
+        if (!preferences.AllDay) RenderPlan(data, now);
     }
 
     private void SetQuotaMode(bool showUsed)
@@ -199,29 +203,29 @@ internal sealed class MainWindow : Window
     private void RenderHero()
     {
         if (data is not { } state) return;
-        sessionMode.IsChecked = !showWeekly;
-        weeklyMode.IsChecked = showWeekly;
+        sessionMode.IsChecked = !ShowsWeeklyQuota;
+        weeklyMode.IsChecked = ShowsWeeklyQuota;
         heroContent.Children.Clear();
         bool adviceIncluded = false;
         if (state.Quota is not { } quota || quota.ObservedAt > renderedNow)
         {
-            Set(heroTitle, showWeekly ? "Weekly quota" : "Current session");
+            Set(heroTitle, ShowsWeeklyQuota ? "Weekly quota" : "Current session");
             Set(heroSubtitle, null);
             heroContent.Children.Add(Text(refreshing ? "Checking quota…" : "Weekly quota unavailable", 22, strong: true));
         }
-        else adviceIncluded = showWeekly ? RenderWeekly(state, quota) : RenderSession(state);
+        else adviceIncluded = ShowsWeeklyQuota ? RenderWeekly(state, quota) : RenderSession(state);
 
         Set(shortQuota, state.ShortQuota is { } shortWindow
             ? $"{Duration(TimeSpan.FromMinutes(shortWindow.WindowMinutes))} limit · {Percent(shortWindow.UsedPercent)} used · Resets {Stamp(shortWindow.ResetsAt)}"
             : null);
-        var warning = state.AdviceWarning(showWeekly);
+        var warning = state.AdviceWarning(ShowsWeeklyQuota);
         suggestion.Visibility = state.ShowsRecommendation && (state.Warning is null ? !adviceIncluded : warning is not null)
             ? Visibility.Visible : Visibility.Collapsed;
-        Set(suggestionLabel, state.Quota?.UsedPercent >= 100 ? state.Status
+        Set(suggestionLabel, state.Quota?.UsedPercent >= preferences.BudgetPercent ? state.Status
             : warning is null ? "Pacing advice" : warning == state.WeeklyWarning ? "Weekly advice" : "Session advice");
         Set(suggestionText, warning?.Recommendation ?? state.Recommendation);
-        bool repeatsPause = state.Quota?.UsedPercent >= 100 ||
-            (!showWeekly && state.WeeklyWarning is null && state.Guidance?.Action == SessionAction.Pause);
+        bool repeatsPause = state.Quota?.UsedPercent >= preferences.BudgetPercent ||
+            (!ShowsWeeklyQuota && state.WeeklyWarning is null && state.Guidance?.Action == SessionAction.Pause);
         Set(suggestionDetail, repeatsPause ? null : warning?.Detail ?? state.RecommendationDetail);
     }
 
@@ -309,7 +313,7 @@ internal sealed class MainWindow : Window
         Set(heroSubtitle, expired ? $"Window ended {Stamp(quota.ResetsAt)}"
             : existing is not null ? $"{displayedReset.Label} · {Stamp(displayedReset.Date)}"
             : $"Resets {Day(WorkClock.Day(quota.ResetsAt))} at {Time(quota.ResetsAt)}");
-        double? target = pace is { Sessions.Count: > 0 } ? pace.TargetPercent : null;
+        double? target = pace?.WeeklyTarget;
         string kind = preferences.ShowUsed ? "used" : "left";
         var (label, message, tone) = WeeklyAdvice(quota, pace, state.WeeklyWarning);
         bool lastReading = expired || IsStale(quota, renderedNow);
@@ -319,6 +323,9 @@ internal sealed class MainWindow : Window
         if (!lastReading)
             readout.Children.Add(QuotaNote($"{Percent(preferences.ShowUsed ? 100 - quota.UsedPercent : quota.UsedPercent)} of weekly quota",
                 preferences.ShowUsed ? "remaining" : "used so far"));
+        if (preferences.AllDay || preferences.BudgetPercent < 100)
+            readout.Children.Add(Text($"{(preferences.AllDay ? "All day · " : "")}{preferences.BudgetPercent}% weekly target",
+                15, secondary: true));
         bool inlineAdvice = tone == onPace && state.ShowsRecommendation && state.Warning is null;
         if (inlineAdvice) message = state.RecommendationDetail;
         if (tone == onPace && state.Warning is not null) label = "On pace this week";
@@ -379,12 +386,15 @@ internal sealed class MainWindow : Window
             return ("Check usage", "Refresh to see your current weekly pace.", muted);
         if (quota.UsedPercent >= 100)
             return ("Pause", "You’ve reached your weekly quota limit.", risk);
+        if (quota.UsedPercent >= preferences.BudgetPercent)
+            return ("Pause", $"You’ve reached your {preferences.BudgetPercent}% weekly target.", caution);
         if (pace is null || pace.RemainingWorkHours == 0)
             return ("Off hours", pace is not null && pace.PlanEndsAt < quota.ResetsAt
                 ? "No more work is scheduled before your manual reset target."
                 : "No work hours are scheduled before your next reset.", muted);
         if (pace.ProjectedPercent is null)
-            return ("Checking", "Waiting for more usage readings during work hours.", muted);
+            return ("Checking", preferences.AllDay ? "Waiting for more usage readings."
+                : "Waiting for more usage readings during work hours.", muted);
         if (warning is not null)
             return ("Weekly advice", warning.Recommendation, caution);
         return ("Keep this pace", "Your recent pace fits your remaining weekly quota.", onPace);
@@ -598,17 +608,12 @@ internal sealed class MainWindow : Window
             planGrid.ColumnDefinitions[index].Width = new GridLength(otherWidth);
     }
 
-    private async Task EditSessionsAsync(XamlRoot xamlRoot)
+    private async Task EditScheduleAsync(XamlRoot xamlRoot)
     {
-        var schedule = await SettingsDialogs.EditSessionsAsync(xamlRoot, preferences, CurrentTime(),
-            templates => PreferencesChanged?.Invoke(preferences with { SessionTemplates = templates }));
-        if (schedule is not null) PreferencesChanged?.Invoke(preferences with { Schedule = schedule });
-    }
-
-    private async Task EditWorkdaysAsync(XamlRoot xamlRoot)
-    {
-        var workdays = await SettingsDialogs.EditWorkdaysAsync(xamlRoot, preferences.Workdays);
-        if (workdays is not null) PreferencesChanged?.Invoke(preferences with { Workdays = workdays });
+        var draft = new ScheduleDraft(preferences, CurrentTime());
+        if (await SettingsDialogs.EditScheduleAsync(xamlRoot, draft, CurrentTime, preferences.SessionTemplates,
+                templates => PreferencesChanged?.Invoke(preferences with { SessionTemplates = templates })))
+            PreferencesChanged?.Invoke(draft.ApplyTo(preferences));
     }
 
     private async Task EditResetTargetAsync(XamlRoot xamlRoot)
@@ -628,13 +633,6 @@ internal sealed class MainWindow : Window
             target = new ManualResetTarget(saved, current.ResetsAt);
         }
         PreferencesChanged?.Invoke(preferences with { ResetTarget = target });
-    }
-
-    private void AddMenuItem(MenuFlyout menu, string label, Func<XamlRoot, Task> show)
-    {
-        var item = new MenuFlyoutItem { Text = label };
-        item.Click += async (_, _) => await RunDialogAsync(show);
-        menu.Items.Add(item);
     }
 
     private async Task RunDialogAsync(Func<XamlRoot, Task> show)

@@ -85,10 +85,10 @@ final class TrackerStore: ObservableObject {
 
     private func refreshOnSchedule() {
         let now = Date()
-        let sessionActive = demo == nil && data.pace?.sessions.contains {
+        let active = demo == nil && (schedule.allDay || data.pace?.sessions.contains {
             $0.start <= now && now < $0.end
-        } == true
-        if sessionActive || now.timeIntervalSince(lastRefresh) >= 120 {
+        } == true)
+        if active || now.timeIntervalSince(lastRefresh) >= 120 {
             loadTelemetry(force: false)
         }
     }
@@ -288,7 +288,8 @@ struct CodexTickerApp: App {
                 data: store.data, schedule: store.schedule, sessionTemplates: $store.sessionTemplates,
                 workdays: store.workdays, changeSchedule: store.changeSchedule,
                 manualResetTarget: store.manualResetTargetDate, changeResetTarget: store.changeResetTarget,
-                refresh: store.refresh, targetDisplay: $store.targetDisplay, heroFocus: $store.heroFocus
+                refresh: store.refresh, targetDisplay: $store.targetDisplay,
+                heroFocus: store.schedule.allDay ? .constant(.weekly) : $store.heroFocus
             )
                 .task { store.start() }
         }
