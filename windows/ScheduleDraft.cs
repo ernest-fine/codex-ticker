@@ -7,11 +7,9 @@ internal readonly record struct ScheduleList(ScheduleScope Scope, DayOfWeek Day)
 internal sealed class ScheduleDraft
 {
     private const int LastMinuteOfDay = 1439;
-    public static IReadOnlyList<DayOfWeek> Days { get; } =
-    [
-        DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
-        DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday
-    ];
+    public static IReadOnlyList<DayOfWeek> Days { get; } = Array.AsReadOnly<DayOfWeek>(
+        [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
+         DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday]);
     private WorkSchedule editedSchedule;
     private SessionTemplate[]? sharedSessions;
 
