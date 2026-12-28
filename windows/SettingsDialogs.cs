@@ -47,12 +47,22 @@ internal static class SettingsDialogs
             }
             else if (draft.AllDay && !Equals(tabs.SelectedItem, budget))
                 message = "Turn off “I work all day” to edit your schedule.";
-            else if (!draft.AllDay && draft.Scope == ScheduleScope.EntireWeek)
+            else if (!draft.AllDay && draft.ReplacesWeek)
                 message = draft.Sessions.Count == 0 ? "Saving clears sessions for all days." : "Saving replaces sessions for all days.";
             SetMessage(notice, message);
         }
 
-        var sessions = ScheduleTab("Sessions", SessionFields(draft, templates, saveTemplates, Validate, out var updateDays));
+        void SetTemplateMode(bool editing)
+        {
+            allDay.IsEnabled = !editing;
+            foreach (TabViewItem tab in tabs.TabItems)
+                if (!Equals(tab, tabs.SelectedItem)) tab.IsEnabled = !editing;
+            dialog.Title = editing ? "Edit template" : "Edit schedule";
+            dialog.PrimaryButtonText = editing ? "Save template" : "Save";
+        }
+
+        var sessions = ScheduleTab("Sessions", SessionFields(draft, templates, saveTemplates, Validate,
+            dialog, notice, SetTemplateMode, out var updateDays));
         var workdays = ScheduleTab("Workdays", WorkdayFields(draft, now, updateDays));
         tabs.TabItems.Add(workdays);
         tabs.TabItems.Add(sessions);
@@ -69,11 +79,6 @@ internal static class SettingsDialogs
         }
         allDay.Toggled += (_, _) => UpdateMode();
         tabs.SelectionChanged += (_, _) => Validate();
-        dialog.PrimaryButtonClick += (_, args) =>
-        {
-            Validate();
-            args.Cancel = !dialog.IsPrimaryButtonEnabled;
-        };
         UpdateMode();
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
@@ -139,10 +144,14 @@ internal static class SettingsDialogs
     private static string DayName(DayOfWeek day) => CultureInfo.CurrentCulture.DateTimeFormat.GetDayName(day);
 
     private static StackPanel SessionFields(ScheduleDraft draft, SavedSessionTemplate[] savedTemplates,
-        Action<SavedSessionTemplate[]> saveTemplates, Action validate, out Action updateDays)
+        Action<SavedSessionTemplate[]> saveTemplates, Action validate, ContentDialog dialog, TextBlock notice,
+        Action<bool> setTemplateMode, out Action updateDays)
     {
+        var scheduleDraft = draft;
+        SavedSessionTemplate? editing = null;
+        var templateName = new TextBox { Header = "Template name", Visibility = Visibility.Collapsed };
         var body = new StackPanel { Spacing = 10 };
-        var editedDays = new ToggleButton { Content = "Edited days", IsChecked = true };
+        var editedDays = new ToggleButton { Content = "Edited days" };
         var entireWeek = new ToggleButton { Content = "Entire week" };
         var scope = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         scope.Children.Add(new TextBlock { Text = "Apply to", VerticalAlignment = VerticalAlignment.Center });
@@ -156,9 +165,23 @@ internal static class SettingsDialogs
         var add = new Button { Content = "Add session" };
         var templates = new SessionTemplateControls(savedTemplates, () => draft.Sessions, saveTemplates);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var delete = new Button { Content = "Delete template…" };
+        var prompt = new TextBlock { TextWrapping = TextWrapping.Wrap, MaxWidth = 280 };
+        var confirm = new Button { Content = "Delete template" };
+        var cancelDelete = new Button { Content = "Cancel" };
+        var confirmation = new StackPanel { Spacing = 8 };
+        confirmation.Children.Add(prompt);
+        confirmation.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8, Children = { cancelDelete, confirm }
+        });
+        var flyout = new Flyout { Content = confirmation };
+        delete.Flyout = flyout;
+        cancelDelete.Click += (_, _) => flyout.Hide();
         actions.Children.Add(add);
-        actions.Children.Add(templates.SaveButton);
-        actions.Children.Add(templates.ApplyButton);
+        actions.Children.Add(delete);
+        actions.Children.Add(templates.TemplatesButton);
+        body.Children.Add(templateName);
         body.Children.Add(scope);
         body.Children.Add(dayBar);
         body.Children.Add(offDay);
@@ -170,7 +193,7 @@ internal static class SettingsDialogs
         {
             double width = args.NewSize.Width;
             scope.Orientation = width < 288 ? Orientation.Vertical : Orientation.Horizontal;
-            actions.Orientation = width < 400 ? Orientation.Vertical : Orientation.Horizontal;
+            actions.Orientation = width < 288 ? Orientation.Vertical : Orientation.Horizontal;
             layoutFields?.Invoke(width);
         };
 
@@ -191,6 +214,17 @@ internal static class SettingsDialogs
         void Validate()
         {
             add.IsEnabled = draft.CanAddSession;
+            if (editing is not null)
+            {
+                var message = templates.NameExists(templateName.Text, editing) ? "A template with this name already exists."
+                    : string.IsNullOrWhiteSpace(templateName.Text) ? "Enter a template name."
+                    : draft.Sessions.Count == 0 ? "Add at least one session."
+                    : !SavedSessionTemplate.CanSave(draft.Sessions) ? "Give each session a name and valid hours that don’t overlap."
+                    : null;
+                SetMessage(notice, message);
+                dialog.IsPrimaryButtonEnabled = message is null;
+                return;
+            }
             templates.UpdateAvailability();
             validate();
         }
@@ -203,6 +237,9 @@ internal static class SettingsDialogs
 
         void Render(Guid? focusSession = null)
         {
+            bool isTemplate = editing is not null;
+            delete.Visibility = templateName.Visibility = isTemplate ? Visibility.Visible : Visibility.Collapsed;
+            scope.Visibility = templates.TemplatesButton.Visibility = isTemplate ? Visibility.Collapsed : Visibility.Visible;
             bool wholeWeek = draft.Scope == ScheduleScope.EntireWeek;
             editedDays.IsChecked = !wholeWeek;
             entireWeek.IsChecked = wholeWeek;
@@ -357,6 +394,51 @@ internal static class SettingsDialogs
         {
             draft.ApplyTemplate(template);
             Render();
+        };
+        templates.EditRequested += template =>
+        {
+            editing = template;
+            draft = new ScheduleDraft(new Preferences { Schedule = WorkSchedule.FromSessions(template.Sessions) }, DateTimeOffset.Now);
+            setTemplateMode(true);
+            prompt.Text = $"Delete “{template.Name}”? Your schedule will stay the same.";
+            templateName.Text = template.Name;
+            Render();
+            templateName.Focus(FocusState.Programmatic);
+        };
+        templateName.TextChanged += (_, _) => Validate();
+
+        void ReturnToSchedule()
+        {
+            editing = null;
+            draft = scheduleDraft;
+            setTemplateMode(false);
+            Render();
+            (templates.TemplatesButton.IsEnabled ? templates.TemplatesButton : add).Focus(FocusState.Programmatic);
+        }
+
+        confirm.Click += (_, _) =>
+        {
+            if (editing is not { } original) return;
+            flyout.Hide();
+            templates.Delete(original);
+            ReturnToSchedule();
+        };
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            Validate();
+            args.Cancel = !dialog.IsPrimaryButtonEnabled || editing is not null;
+            if (editing is { } original && dialog.IsPrimaryButtonEnabled &&
+                SavedSessionTemplate.Create(templateName.Text, draft.Sessions) is { } replacement)
+            {
+                templates.Replace(original, replacement);
+                ReturnToSchedule();
+            }
+        };
+        dialog.CloseButtonClick += (_, args) =>
+        {
+            if (editing is null) return;
+            args.Cancel = true;
+            ReturnToSchedule();
         };
         Render();
         return body;

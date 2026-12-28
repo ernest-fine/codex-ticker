@@ -507,7 +507,7 @@ internal sealed class MainWindow : Window
                 var shares = days.Where(day => day.Sessions.ContainsKey(template.Id))
                     .Select(day => Percent(day.Sessions[template.Id].TargetPercent)).Distinct().ToArray();
                 shareInHeader[index] = shares.Length == 1;
-                string range = $"{Time(template.StartMinute)}–{Time(template.EndMinute)}";
+                string range = template.TimeRange();
                 AddPlanCell(0, index + 1, Stack(2, Text(template.Name, 16, strong: true),
                     Text(shareInHeader[index] ? $"{range} · {shares[0]}\u00A0session\u00A0share" : range, 14, secondary: true)));
             }
@@ -568,7 +568,7 @@ internal sealed class MainWindow : Window
             details.Children.Add(Text($"{Percent(session.TargetPercent)} session share", secondary: true));
         else
             AutomationProperties.SetHelpText(details, $"{Percent(session.TargetPercent)} session share");
-        if (!showSessionName && Range(session) != $"{Time(session.Template.StartMinute)}–{Time(session.Template.EndMinute)}")
+        if (!showSessionName && Range(session) != session.Template.TimeRange())
             details.Children.Add(Text(Range(session), 14, secondary: true));
 
         return details;
@@ -775,7 +775,6 @@ internal sealed class MainWindow : Window
     private static string Day(DateOnly date) => date.ToString("ddd, d MMM", CultureInfo.CurrentCulture);
     private static string Stamp(DateTimeOffset instant) => WorkClock.Local(instant).ToString("ddd, d MMM HH:mm", CultureInfo.CurrentCulture);
     private static string Time(DateTimeOffset instant) => WorkClock.Local(instant).ToString("HH:mm", CultureInfo.CurrentCulture);
-    private static string Time(int minute) => $"{minute / 60:00}:{minute % 60:00}";
     private static string Range(WorkSession session) => $"{Time(session.Start)}–{Time(session.End)}";
     private static DateTimeOffset NextMinute(DateTimeOffset instant) =>
         new DateTimeOffset(instant.UtcTicks - instant.UtcTicks % TimeSpan.TicksPerMinute, TimeSpan.Zero).AddMinutes(1);

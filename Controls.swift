@@ -3,6 +3,22 @@ import SwiftUI
 
 typealias ViewState<Value> = State<Value>
 
+enum DashboardFormat {
+    static func timeRange(start: Int, end: Int) -> String {
+        "\(time(start))–\(time(end))"
+    }
+
+    static func time(_ minutes: Int) -> String {
+        String(format: "%02d:%02d", minutes / 60, minutes % 60)
+    }
+
+    static func templateHours(_ template: SavedSessionTemplate) -> String {
+        template.sessions.sorted { $0.startMinute < $1.startMinute }
+            .map { timeRange(start: $0.startMinute, end: $0.endMinute) }
+            .joined(separator: ", ")
+    }
+}
+
 enum Graphite {
     static let surface = adaptive(0xeeefed, 0x151716)
     static let panel = adaptive(0xfafbf9, 0x1d201e)

@@ -128,7 +128,7 @@ struct Dashboard: View {
     private func editorContent(_ editor: Editor) -> some View {
         switch editor {
         case .sessions:
-            ScheduleEditor(draft: sessionsDraft, sessionTemplates: $sessionTemplates,
+            ScheduleEditor(scheduleDraft: sessionsDraft, sessionTemplates: $sessionTemplates,
                            cancel: { activeEditor = nil }) {
                 changeSchedule($0, $0.allDay ? workdays : sessionsDraft.workdays)
                 activeEditor = nil
@@ -1312,7 +1312,7 @@ private struct Metric: View {
     }
 }
 
-enum DashboardFormat {
+extension DashboardFormat {
     static var timeZone: TimeZone { .autoupdatingCurrent }
     static var locale: Locale { .autoupdatingCurrent }
     static var calendar: Calendar { WorkClock.calendar }
@@ -1345,10 +1345,6 @@ enum DashboardFormat {
         session.template.name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func timeRange(start: Int, end: Int) -> String {
-        "\(time(start))–\(time(end))"
-    }
-
     static func time(_ date: Date) -> String {
         time(minuteOfDay(date))
     }
@@ -1365,10 +1361,6 @@ enum DashboardFormat {
     static func minuteOfDay(_ date: Date) -> Int {
         let components = calendar.dateComponents([.hour, .minute], from: date)
         return (components.hour ?? 0) * 60 + (components.minute ?? 0)
-    }
-
-    private static func time(_ minutes: Int) -> String {
-        String(format: "%02d:%02d", minutes / 60, minutes % 60)
     }
 
     static func percent(_ value: Double?) -> String {

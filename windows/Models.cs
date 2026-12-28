@@ -11,15 +11,24 @@ internal sealed record Telemetry(
     QuotaSample? Quota, QuotaSample? ShortQuota, IReadOnlyList<QuotaSample> History,
     Activity? Activity, IReadOnlyList<ModelOption> Models, string Source, string? Error, BankedResets? BankedResets = null);
 
-internal sealed record SessionTemplate(Guid Id, string Name, int StartMinute, int EndMinute);
+internal sealed record SessionTemplate(Guid Id, string Name, int StartMinute, int EndMinute)
+{
+    private static string Time(int minute) => $"{minute / 60:00}:{minute % 60:00}";
+    public string TimeRange() => $"{Time(StartMinute)}–{Time(EndMinute)}";
+}
 
 internal sealed record SavedSessionTemplate(string Name, SessionTemplate[] Sessions)
 {
     [JsonIgnore]
     public bool IsValid => !string.IsNullOrWhiteSpace(Name) && Sessions is not null && CanSave(Sessions);
 
+    public string Hours() => string.Join(", ", Sessions.OrderBy(s => s.StartMinute).Select(s => s.TimeRange()));
+
     public static bool CanSave(IReadOnlyList<SessionTemplate> sessions) =>
         sessions.Count > 0 && WorkSchedule.FromSessions(sessions).IsValid;
+
+    public static bool NameExists(string name, IEnumerable<SavedSessionTemplate> templates, string? original = null) =>
+        templates.Any(t => t.Name != original && string.Equals(t.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
 
     public static SavedSessionTemplate? Create(string name, IReadOnlyList<SessionTemplate> sessions) =>
         !string.IsNullOrWhiteSpace(name) && CanSave(sessions) ? new(name.Trim(), sessions.ToArray()) : null;

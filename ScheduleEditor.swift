@@ -21,7 +21,7 @@ final class ScheduleDraft: ObservableObject {
     @Published var workdays = Workday.standard
     @Published var daysOff: Set<DateComponents> = []
     @Published var day: Workday = .monday
-    @Published private(set) var applyScope: ApplyScope = .editedDays
+    @Published private(set) var applyScope: ApplyScope = .entireWeek
     private var originalSchedule = WorkSchedule.standard
     @Published private var editedSchedule: WorkSchedule = .standard
     @Published private var sharedSessions: [SessionTemplate]?
@@ -30,11 +30,14 @@ final class ScheduleDraft: ObservableObject {
     var sessions: [SessionTemplate] { sessions(in: sessionList) }
     var canAddSession: Bool { nextTimeSlot != nil }
 
+    // Opening the editor to change workdays or days off must preserve individual hours.
+    var replacesWeek: Bool { applyScope == .entireWeek && sharedSessions != nil }
+
     var scheduleToSave: WorkSchedule {
         // Hidden edits (especially Entire week) must never replace the saved schedule.
         var result = originalSchedule
         if !allDay {
-            result = applyScope == .entireWeek ? WorkSchedule(sessions: sessions) : editedSchedule
+            result = replacesWeek ? WorkSchedule(sessions: sessions) : editedSchedule
             result.daysOff = daysOff
         }
         result.allDay = allDay
@@ -51,7 +54,7 @@ final class ScheduleDraft: ObservableObject {
         originalSchedule = schedule
         editedSchedule = schedule
         sharedSessions = nil
-        applyScope = .editedDays
+        applyScope = .entireWeek
         let weekday = Workday(rawValue: WorkClock.calendar.component(.weekday, from: .now))
         day = weekday.flatMap { workdays.contains($0) ? $0 : nil }
             ?? Workday.allCases.first(where: workdays.contains) ?? weekday ?? .monday
@@ -68,7 +71,7 @@ final class ScheduleDraft: ObservableObject {
     func sessions(in list: SessionList) -> [SessionTemplate] {
         switch list {
         case let .day(day): editedSchedule.sessions(on: day)
-        case .week: sharedSessions ?? []
+        case .week: sharedSessions ?? editedSchedule.sessions(on: day)
         }
     }
 
@@ -123,73 +126,154 @@ final class ScheduleDraft: ObservableObject {
 }
 
 struct ScheduleEditor: View {
-    @ObservedObject var draft: ScheduleDraft
+    @ObservedObject var scheduleDraft: ScheduleDraft
+    @StateObject private var templateDraft = ScheduleDraft()
+    @ViewState private var editing: String?
+    @ViewState private var confirmingDelete = false
+    @ViewState private var templateName = ""
     @Binding var sessionTemplates: [SavedSessionTemplate]
     let cancel: () -> Void
     let save: (WorkSchedule) -> Void
     @FocusState private var focusedName: UUID?
     @ViewState private var addedSession: UUID?
 
+    private var draft: ScheduleDraft { editing == nil ? scheduleDraft : templateDraft }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Edit schedule")
-                    .font(.title2.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Toggle("I work all day", isOn: $draft.allDay)
-                    .toggleStyle(.switch)
-                    .tint(Graphite.onPace)
-            }
-
-            GraphiteSegments("Schedule settings", selection: $draft.tab, options: [
-                ("Workdays", .workdays), ("Sessions", .sessions), ("Budget", .budget)
-            ], style: .tabs)
-            .onChange(of: draft.tab) { focusedName = nil }
-
-            let readOnly = draft.allDay && draft.tab != .budget
-            VStack(alignment: .leading, spacing: 12) {
-                switch draft.tab {
-                case .workdays:
-                    workdayFields
-                case .sessions:
-                    sessionSettings
-                case .budget:
-                    budgetFields
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 240, maxHeight: 240, alignment: .topLeading)
-            .disabled(readOnly)
-            .opacity(readOnly ? 0.6 : 1)
-
-            let scheduleToSave = draft.scheduleToSave
-            if !scheduleToSave.isValid {
-                ValidationMessage(message: draft.tab == .sessions
-                    ? validationMessage(for: scheduleToSave)
-                    : "Open Sessions to fix missing names or overlapping hours.")
-            }
-
-            Divider()
-            HStack(spacing: 8) {
-                if readOnly {
-                    Text("Turn off “I work all day” to edit your schedule.")
-                        .font(.callout)
-                        .foregroundStyle(Graphite.muted)
-                } else if !draft.allDay && draft.applyScope == .entireWeek {
-                    Text(draft.sessions.isEmpty ? "Saving clears sessions for all days." : "Saving replaces sessions for all days.")
-                        .font(.callout)
-                        .foregroundStyle(Graphite.muted)
-                }
-                Spacer(minLength: 0)
-                Button("Cancel", action: cancel)
-                    .graphiteButton(.quiet)
-                    .keyboardShortcut(.cancelAction)
-                Button("Save", action: saveSchedule)
-                    .graphiteButton(.primary)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!scheduleToSave.isValid)
+            if editing != nil {
+                templateEditor
+            } else {
+                scheduleEditor
             }
         }
+    }
+
+    @ViewBuilder private var scheduleEditor: some View {
+        HStack {
+            Text("Edit schedule")
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            Toggle("I work all day", isOn: $scheduleDraft.allDay)
+                .toggleStyle(.switch)
+                .tint(Graphite.onPace)
+        }
+
+        GraphiteSegments("Schedule settings", selection: $scheduleDraft.tab, options: [
+            ("Workdays", .workdays), ("Sessions", .sessions), ("Budget", .budget)
+        ], style: .tabs)
+        .onChange(of: draft.tab) { focusedName = nil }
+
+        let readOnly = draft.allDay && draft.tab != .budget
+        VStack(alignment: .leading, spacing: 12) {
+            switch draft.tab {
+            case .workdays:
+                workdayFields
+            case .sessions:
+                sessionSettings
+            case .budget:
+                budgetFields
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 240, maxHeight: 240, alignment: .topLeading)
+        .disabled(readOnly)
+        .opacity(readOnly ? 0.6 : 1)
+
+        let scheduleToSave = draft.scheduleToSave
+        if !scheduleToSave.isValid {
+            ValidationMessage(message: draft.tab == .sessions
+                ? validationMessage(for: scheduleToSave)
+                : "Open Sessions to fix missing names or overlapping hours.")
+        }
+
+        Divider()
+        HStack(spacing: 8) {
+            if readOnly {
+                Text("Turn off “I work all day” to edit your schedule.")
+                    .font(.callout)
+                    .foregroundStyle(Graphite.muted)
+            } else if !draft.allDay && draft.replacesWeek {
+                Text(draft.sessions.isEmpty ? "Saving clears sessions for all days." : "Saving replaces sessions for all days.")
+                    .font(.callout)
+                    .foregroundStyle(Graphite.muted)
+            }
+            Spacer(minLength: 0)
+            Button("Cancel", action: cancel)
+                .graphiteButton(.quiet)
+                .keyboardShortcut(.cancelAction)
+            Button("Save", action: saveSchedule)
+                .graphiteButton(.primary)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!scheduleToSave.isValid)
+        }
+    }
+
+    @ViewBuilder private var templateEditor: some View {
+        Text("Edit template").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        TextField("Template name", text: $templateName)
+            .graphiteField()
+            .onSubmit(submit)
+        if duplicateName {
+            ValidationMessage(message: "This template name is already in use.")
+        } else if templateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ValidationMessage(message: "Enter a template name.")
+        }
+        VStack(alignment: .leading, spacing: 12) { sessionRows }.frame(height: 240)
+        if draft.sessions.isEmpty {
+            ValidationMessage(message: "Add at least one session.")
+        } else if !SavedSessionTemplate.canSave(draft.sessions) {
+            ValidationMessage(message: sessionRules)
+        }
+        Divider()
+        HStack(spacing: 8) {
+            if let editing {
+                Button("Delete template…") { confirmingDelete = true }
+                    .graphiteButton(.danger)
+                    .confirmationDialog("Delete “\(editing)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                        Button("Delete template", role: .destructive) {
+                            guard let index = sessionTemplates.firstIndex(where: { $0.name == editing }) else { return }
+                            sessionTemplates.remove(at: index)
+                            self.editing = nil
+                        }
+                    } message: {
+                        Text("Your schedule will stay the same.")
+                    }
+            }
+            Spacer(minLength: 0)
+            Button("Cancel") {
+                editing = nil
+            }
+            .graphiteButton(.quiet)
+            .keyboardShortcut(.cancelAction)
+            Button("Save template", action: submit)
+                .graphiteButton(.primary)
+                .keyboardShortcut(.defaultAction)
+                .disabled(duplicateName || editedTemplate == nil)
+        }
+    }
+
+    private var duplicateName: Bool {
+        SavedSessionTemplate.nameExists(templateName, in: sessionTemplates, excluding: editing)
+    }
+
+    private var editedTemplate: SavedSessionTemplate? {
+        SavedSessionTemplate(name: templateName, sessions: templateDraft.sessions)
+    }
+
+    private func editTemplate(_ template: SavedSessionTemplate) {
+        focusedName = nil
+        templateDraft.applyTemplate(template)
+        templateName = template.name
+        editing = template.name
+    }
+
+    private func submit() {
+        guard let editing else { return saveSchedule() }
+        guard !duplicateName, let editedTemplate,
+              let index = sessionTemplates.firstIndex(where: { $0.name == editing }) else { return }
+        sessionTemplates[index] = editedTemplate
+        self.editing = nil
     }
 
     @ViewBuilder
@@ -209,7 +293,7 @@ struct ScheduleEditor: View {
             }
         }
         Divider()
-        DaysOffEditor(daysOff: $draft.daysOff)
+        DaysOffEditor(daysOff: $scheduleDraft.daysOff)
     }
 
     @ViewBuilder
@@ -227,7 +311,7 @@ struct ScheduleEditor: View {
             .accessibilityLabel("Weekly usage target")
             .accessibilityValue("\(draft.budgetPercent)%")
             .tint(Graphite.onPace)
-            Stepper("\(draft.budgetPercent)%", value: $draft.budgetPercent, in: 1...100)
+            Stepper("\(draft.budgetPercent)%", value: $scheduleDraft.budgetPercent, in: 1...100)
                 .monospacedDigit()
                 .accessibilityLabel("Weekly usage target")
                 .accessibilityValue("\(draft.budgetPercent)%")
@@ -251,6 +335,10 @@ struct ScheduleEditor: View {
             }
         }
 
+        sessionRows
+    }
+
+    @ViewBuilder private var sessionRows: some View {
         if draft.sessions.isEmpty {
             Text("No sessions")
                 .font(.callout)
@@ -283,9 +371,11 @@ struct ScheduleEditor: View {
 
             Spacer(minLength: 0)
 
-            SessionTemplateControls(templates: $sessionTemplates, sessions: draft.sessions) { template in
-                focusedName = nil
-                draft.applyTemplate(template)
+            if editing == nil {
+                SessionTemplateControls(templates: $sessionTemplates, sessions: draft.sessions, edit: editTemplate) {
+                    focusedName = nil
+                    draft.applyTemplate($0)
+                }
             }
         }
     }
@@ -354,7 +444,7 @@ struct ScheduleEditor: View {
                         .graphiteField()
                         .frame(minWidth: 65, maxWidth: .infinity)
                         .focused($focusedName, equals: session.id)
-                        .onSubmit(saveSchedule)
+                        .onSubmit(submit)
                     GraphiteTimeField("Start time", minutes: field(session, \.startMinute, in: list))
                     GraphiteTimeField("End time", minutes: field(session, \.endMinute, in: list))
                     Button {
@@ -374,7 +464,8 @@ struct ScheduleEditor: View {
     private func field<Value>(
         _ session: SessionTemplate, _ keyPath: WritableKeyPath<SessionTemplate, Value>, in list: ScheduleDraft.SessionList
     ) -> Binding<Value> {
-        Binding(
+        let draft = self.draft
+        return Binding(
             get: {
                 draft.sessions(in: list).first { $0.id == session.id }?[keyPath: keyPath] ?? session[keyPath: keyPath]
             },
@@ -382,11 +473,12 @@ struct ScheduleEditor: View {
         )
     }
 
+    private let sessionRules = "Give each session a name and valid hours that don’t overlap."
+
     private func validationMessage(for schedule: WorkSchedule) -> String {
-        let rules = "Give each session a name and valid hours that don’t overlap."
-        guard draft.applyScope == .editedDays, !schedule.invalidDays.isEmpty else { return rules }
+        guard draft.applyScope == .editedDays, !schedule.invalidDays.isEmpty else { return sessionRules }
         let days = schedule.invalidDays.map(\.title).formatted(.list(type: .and))
-        return "Check \(days). \(rules)"
+        return "Check \(days). \(sessionRules)"
     }
 
     private func saveSchedule() {
@@ -620,35 +712,111 @@ private struct CalendarDayStyle: ButtonStyle {
 private struct SessionTemplateControls: View {
     @Binding var templates: [SavedSessionTemplate]
     let sessions: [SessionTemplate]
+    let edit: (SavedSessionTemplate) -> Void
     let apply: (SavedSessionTemplate) -> Void
+    @ViewState private var listHeight: CGFloat = 52
+    @ViewState private var isPresented = false
     @ViewState private var isNaming = false
     @ViewState private var name = ""
     @FocusState private var nameFocused: Bool
 
     var body: some View {
-        Button("Save as template…") {
+        Button {
             name = ""
-            isNaming = true
-        }
-        .graphiteButton(.quiet)
-        .disabled(!SavedSessionTemplate.canSave(sessions))
-        .popover(isPresented: $isNaming, arrowEdge: .top) {
-            nameForm
-        }
-
-        Menu("Apply template") {
-            ForEach(templates, id: \.name) { template in
-                Button(template.name) { apply(template) }
+            isNaming = templates.isEmpty
+            isPresented = true
+        } label: {
+            if templates.isEmpty {
+                Text("Save as template…")
+            } else {
+                HStack(spacing: 8) {
+                    Text("Templates")
+                    Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
+                }
             }
         }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .disabled(templates.isEmpty)
+        .graphiteButton(.quiet)
+        .disabled(templates.isEmpty && !SavedSessionTemplate.canSave(sessions))
+        .popover(isPresented: $isPresented, arrowEdge: .top) {
+            if isNaming {
+                nameForm
+            } else {
+                templateList
+            }
+        }
+    }
+
+    private var templateList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Apply template")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(Graphite.muted)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.leading, 10)
+                .padding(.bottom, 7)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(templates, id: \.name) { template in
+                        let hours = DashboardFormat.templateHours(template)
+                        HStack(spacing: 4) {
+                            Button {
+                                isPresented = false
+                                apply(template)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(template.name)
+                                        .font(.body.weight(.semibold))
+                                        .lineLimit(1)
+                                    Text(hours)
+                                        .font(.callout.monospacedDigit())
+                                        .foregroundStyle(Graphite.muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(.vertical, 7)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .graphiteButton(.quiet)
+                            .accessibilityLabel("Apply \(template.name)")
+                            .accessibilityValue(hours)
+                            .help("Apply \(template.name)")
+                            Button {
+                                isPresented = false
+                                edit(template)
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .font(.title3.weight(.medium))
+                                    .foregroundStyle(Graphite.sessionsAccent)
+                            }
+                            .graphiteButton(.quiet)
+                            .accessibilityLabel("Edit \(template.name)")
+                            .help("Edit \(template.name)")
+                        }
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+            }
+            .frame(height: min(listHeight, 270))
+            .scrollBounceBehavior(.basedOnSize)
+            Divider().padding(.horizontal, 10).padding(.vertical, 7)
+            Button {
+                isNaming = true
+            } label: {
+                Label("Save as template…", systemImage: "plus")
+                    .foregroundStyle(Graphite.sessionsAccent)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .graphiteButton(.quiet)
+            .disabled(!SavedSessionTemplate.canSave(sessions))
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 16)
+        .padding(.bottom, 7)
+        .frame(width: 302)
+        .background(Graphite.panel)
     }
 
     private var nameExists: Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return templates.contains { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
+        SavedSessionTemplate.nameExists(name, in: templates)
     }
 
     private var nameForm: some View {
@@ -662,7 +830,7 @@ private struct SessionTemplateControls: View {
             ValidationMessage(message: nameExists ? "This template name is already in use." : nil)
             HStack {
                 Spacer()
-                Button("Cancel") { isNaming = false }
+                Button("Cancel") { isPresented = false }
                     .graphiteButton(.quiet)
                 Button("Save template", action: saveTemplate)
                     .graphiteButton(.primary)
@@ -676,7 +844,7 @@ private struct SessionTemplateControls: View {
     private func saveTemplate() {
         guard !nameExists, let template = SavedSessionTemplate(name: name, sessions: sessions) else { return }
         templates.append(template)
-        isNaming = false
+        isPresented = false
     }
 }
 
