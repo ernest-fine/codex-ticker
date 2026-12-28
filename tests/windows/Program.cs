@@ -242,6 +242,8 @@ internal static class ScheduleChecks
         {
             Schedule = original, Workdays = [DayOfWeek.Monday, DayOfWeek.Tuesday]
         }, WindowStart);
+        Assert(draft.Scope == ScheduleScope.EntireWeek, "New drafts open in entire week mode");
+        draft.SelectScope(ScheduleScope.EditedDays);
         draft.SelectDay(DayOfWeek.Tuesday);
         var tuesdayList = draft.ActiveList;
         var id = draft.Sessions.Single().Id;
@@ -270,6 +272,12 @@ internal static class ScheduleChecks
         var individual = draft.ScheduleToSave;
         Equal(570, individual.EntriesOn(DayOfWeek.Tuesday).Single().StartMinute, "Late field update keeps its original day");
         Equal("Tuesday draft", individual.EntriesOn(DayOfWeek.Tuesday).Single().Name, "Tuesday name remains");
+        var reopened = new ScheduleDraft(new Preferences { Schedule = individual, Workdays = [DayOfWeek.Tuesday] }, WindowStart);
+        Equal("Tuesday draft", reopened.Sessions.Single().Name, "Weekly preview starts with the selected day");
+        Equal("Original", reopened.ScheduleToSave.EntriesOn(DayOfWeek.Monday).Single().Name, "Preview preserves overrides");
+        reopened.UpdateSession(id, session => session with { Name = "Shared" }, reopened.ActiveList);
+        Assert(Enum.GetValues<DayOfWeek>().All(day => reopened.ScheduleToSave.EntriesOn(day).Single().Name == "Shared"),
+            "Editing the default scope changes every day");
         Equal("Original", original.EntriesOn(DayOfWeek.Tuesday).Single().Name, "Draft edits do not mutate saved schedule");
     }
 
@@ -279,16 +287,25 @@ internal static class ScheduleChecks
         Equal(0, original.SessionTemplates.Length, "Existing preferences start with an empty template library");
         var session = Session(3, "Focus", 660, 780);
         var template = SavedSessionTemplate.Create("  Late shift  ", [session])!;
+        var split = SavedSessionTemplate.Create("Split", [
+            Session(2, "Afternoon", 840, 1095), Session(1, "Morning", 570, 735)])!;
+        Equal("09:30–12:15, 14:00–18:15", split.Hours(), "Picker shows hours in chronological order");
+        Equal("Afternoon", split.Sessions[0].Name, "Preview leaves the stored order intact");
         Assert(SavedSessionTemplate.Create(" ", [session]) is null, "Blank template names are rejected");
         Assert(SavedSessionTemplate.Create("Empty", []) is null, "Empty layouts are rejected");
         Assert(SavedSessionTemplate.Create("Overlap", [session, Session(4, "Overlap", 700, 800)]) is null,
             "Invalid layouts are rejected");
+        var other = template with { Name = "Early" };
+        Assert(!SavedSessionTemplate.NameExists("late SHIFT", [template, other], template.Name), "Can keep own name");
+        Assert(SavedSessionTemplate.NameExists(" EARLY ", [template, other], template.Name), "Cannot overwrite another template");
+        Assert(SavedSessionTemplate.NameExists("late shift", [template]), "New names must be unique");
         var saved = original with { SessionTemplates = [template] };
         var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(saved))!.SessionTemplates.Single();
         Equal("Late shift", restored.Name, "Template name survives storage");
         Equal(session, restored.Sessions.Single(), "Session details survive storage");
 
         var draft = new ScheduleDraft(original with { Workdays = [DayOfWeek.Tuesday] }, WindowStart);
+        draft.SelectScope(ScheduleScope.EditedDays);
         draft.ApplyTemplate(restored);
         Equal(session, draft.ScheduleToSave.EntriesOn(DayOfWeek.Tuesday).Single(), "Template replaces the selected day");
         Assert(draft.ScheduleToSave.EntriesOn(DayOfWeek.Monday).SequenceEqual(original.Schedule.EntriesOn(DayOfWeek.Monday)),
@@ -300,7 +317,24 @@ internal static class ScheduleChecks
             "Whole-week mode uses the stored sessions on every day");
         draft.SelectScope(ScheduleScope.EditedDays);
         Equal("Edited", draft.Sessions.Single().Name, "Weekly apply leaves the day draft alone");
+        var edit = new ScheduleDraft(original with { Schedule = WorkSchedule.FromSessions(restored.Sessions) }, WindowStart);
+        edit.UpdateSession(session.Id, entry => entry with { EndMinute = 840 }, edit.ActiveList);
+        var updated = SavedSessionTemplate.Create(" Later ", edit.Sessions)!;
+        var reopened = JsonSerializer.Deserialize<SavedSessionTemplate>(JsonSerializer.Serialize(updated))!;
+        Equal("Later", reopened.Name, "Edited template name survives storage");
+        Equal("Edited", draft.Sessions.Single().Name, "Template edits preserve the day draft");
         Equal(session, restored.Sessions.Single(), "Editing the draft leaves the saved template alone");
+        draft.ApplyTemplate(reopened);
+        var library = new List<SavedSessionTemplate> { other, reopened };
+        library.Remove(reopened);
+        var remaining = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(
+            saved with { SessionTemplates = library.ToArray() }))!;
+        Equal(other.Name, remaining.SessionTemplates.Single().Name, "Only the selected template is removed");
+        library.Remove(other);
+        var empty = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(
+            saved with { SessionTemplates = library.ToArray() }))!;
+        Equal(0, empty.SessionTemplates.Length, "Deleting the last template survives restart");
+        Equal(840, draft.Sessions.Single().EndMinute, "Deleting templates preserves applied hours");
     }
 
     private static void SavesScheduleTabs()
@@ -310,6 +344,7 @@ internal static class ScheduleChecks
         var draft = new ScheduleDraft(original, WindowStart);
         draft.Workdays.Remove(DayOfWeek.Monday);
         draft.DaysOff.Add(Monday.AddDays(2));
+        draft.SelectScope(ScheduleScope.EditedDays);
         draft.SelectDay(DayOfWeek.Tuesday);
         var list = draft.ActiveList;
         var session = draft.Sessions[0];

@@ -135,6 +135,7 @@ struct WorkScheduleTests {
         draft.workdays.insert(.friday)
         draft.daysOff.insert(holiday)
         draft.tab = .sessions
+        draft.selectScope(.editedDays)
         draft.day = .friday
         let id = draft.sessions[0].id
         draft.setSessionField(\.name, to: "", id: id, in: draft.sessionList)
@@ -180,6 +181,11 @@ struct WorkScheduleTests {
         schedule.setSessions(chosen, on: .tuesday)
         let draft = ScheduleDraft()
         draft.begin(schedule, workdays: [.tuesday, .friday])
+        precondition(draft.applyScope == .entireWeek && draft.sessions == schedule.sessions(on: draft.day))
+        draft.daysOff.insert(WorkClock.localDay(.now))
+        precondition(draft.scheduleToSave.sessions(on: .tuesday) == chosen)
+        precondition(draft.scheduleToSave.sessions(on: .friday) == schedule.sessions(on: .friday))
+        draft.selectScope(.editedDays)
         draft.day = .tuesday
         draft.setSessionField(\.endMinute, to: 780, id: chosen[0].id, in: .day(.tuesday))
         draft.selectScope(.entireWeek)
@@ -198,8 +204,10 @@ struct WorkScheduleTests {
         precondition(cleared.isValid)
         precondition(Workday.allCases.allSatisfy { cleared.sessions(on: $0).isEmpty })
         draft.begin(schedule, workdays: [.tuesday])
-        precondition(draft.applyScope == .editedDays)
+        precondition(draft.applyScope == .entireWeek)
         precondition(draft.sessions == chosen)
+        draft.setSessionField(\.endMinute, to: 750, id: chosen[0].id, in: draft.sessionList)
+        precondition(Workday.allCases.allSatisfy { draft.scheduleToSave.sessions(on: $0).first?.endMinute == 750 })
     }
 
     static func usesDayHoursForQuotaTargets() {
@@ -290,6 +298,15 @@ struct WorkScheduleTests {
         let template = SavedSessionTemplate(name: "  Late shift  ", sessions: [session("Focus", 660, 780)])!
         let restored = try JSONDecoder().decode(SavedSessionTemplate.self, from: JSONEncoder().encode(template))
         precondition(restored == template && restored.name == "Late shift")
+        let split = SavedSessionTemplate(name: "Split", sessions: [
+            session("Afternoon", 840, 1095), session("Morning", 570, 735)
+        ])!
+        precondition(DashboardFormat.templateHours(split) == "09:30–12:15, 14:00–18:15")
+        let other = SavedSessionTemplate(name: "Early", sessions: restored.sessions)!
+        var library = [restored, other]
+        precondition(!SavedSessionTemplate.nameExists("late SHIFT", in: library, excluding: restored.name))
+        precondition(SavedSessionTemplate.nameExists(" EARLY ", in: library, excluding: restored.name))
+        precondition(SavedSessionTemplate.nameExists("late shift", in: library))
         precondition(SavedSessionTemplate(name: " ", sessions: template.sessions) == nil)
         precondition(SavedSessionTemplate(name: "Empty", sessions: []) == nil)
         precondition(SavedSessionTemplate(
@@ -299,6 +316,7 @@ struct WorkScheduleTests {
         let draft = ScheduleDraft()
         let original = WorkSchedule.standard
         draft.begin(original, workdays: [.tuesday])
+        draft.selectScope(.editedDays)
         draft.applyTemplate(restored)
         precondition(draft.scheduleToSave.sessions(on: .tuesday) == restored.sessions)
         precondition(draft.scheduleToSave.sessions(on: .monday) == original.sessions(on: .monday))
@@ -309,6 +327,21 @@ struct WorkScheduleTests {
         precondition(Workday.allCases.allSatisfy { draft.scheduleToSave.sessions(on: $0) == restored.sessions })
         draft.selectScope(.editedDays)
         precondition(draft.sessions.map(\.name) == ["Edited"])
+        let edit = ScheduleDraft()
+        edit.applyTemplate(restored)
+        edit.setSessionField(\.endMinute, to: 840, id: restored.sessions[0].id, in: edit.sessionList)
+        let updated = SavedSessionTemplate(name: " Later ", sessions: edit.sessions)!
+        let reopened = try JSONDecoder().decode(SavedSessionTemplate.self, from: JSONEncoder().encode(updated))
+        precondition(reopened.name == "Later" && reopened.sessions[0].endMinute == 840)
+        precondition(restored.sessions[0].endMinute == 780 && draft.sessions[0].name == "Edited")
+        draft.applyTemplate(reopened)
+        library[0] = reopened
+        library.remove(at: library.firstIndex { $0.name == reopened.name }!)
+        let remaining = try JSONDecoder().decode([SavedSessionTemplate].self, from: JSONEncoder().encode(library))
+        precondition(remaining == [other] && !SavedSessionTemplate.nameExists(reopened.name, in: remaining))
+        library.remove(at: 0)
+        let empty = try JSONDecoder().decode([SavedSessionTemplate].self, from: JSONEncoder().encode(library))
+        precondition(empty.isEmpty && draft.sessions == reopened.sessions)
         precondition(restored.sessions.map(\.name) == ["Focus"])
         draft.begin(original, workdays: [.tuesday])
         precondition(draft.sessions == original.sessions(on: .tuesday))

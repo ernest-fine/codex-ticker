@@ -44,11 +44,12 @@ internal sealed class ScheduleDraft
     }
 
     public DayOfWeek Day { get; private set; }
-    public ScheduleScope Scope { get; private set; }
+    public ScheduleScope Scope { get; private set; } = ScheduleScope.EntireWeek;
     public ScheduleList ActiveList => new(Scope, Day);
     public IReadOnlyList<SessionTemplate> Sessions => SessionsIn(ActiveList);
     public bool CanAddSession => NextSlot(Sessions) is not null;
-    public WorkSchedule ScheduleToSave => Scope == ScheduleScope.EntireWeek
+    public bool ReplacesWeek => Scope == ScheduleScope.EntireWeek && sharedSessions is not null;
+    public WorkSchedule ScheduleToSave => ReplacesWeek
         ? WorkSchedule.FromSessions(Normalized(Sessions))
         : editedSchedule.DaySessions?.Keys.Aggregate(editedSchedule,
             (schedule, day) => schedule.WithDaySessions(day, Normalized(editedSchedule.EntriesOn(day))))
@@ -63,13 +64,14 @@ internal sealed class ScheduleDraft
     public void SelectScope(ScheduleScope scope)
     {
         if (!Enum.IsDefined(scope)) throw new ArgumentOutOfRangeException(nameof(scope));
+        if (scope == Scope) return;
         if (scope == ScheduleScope.EntireWeek)
             sharedSessions ??= editedSchedule.EntriesOn(Day).ToArray();
         Scope = scope;
     }
 
     public IReadOnlyList<SessionTemplate> SessionsIn(ScheduleList list) =>
-        list.Scope == ScheduleScope.EntireWeek ? sharedSessions ?? [] : editedSchedule.EntriesOn(list.Day);
+        list.Scope == ScheduleScope.EntireWeek ? sharedSessions ?? editedSchedule.EntriesOn(list.Day) : editedSchedule.EntriesOn(list.Day);
 
     public void UpdateSession(Guid id, Func<SessionTemplate, SessionTemplate> update, ScheduleList list)
     {

@@ -67,6 +67,11 @@ struct SavedSessionTemplate: Codable, Equatable, Sendable {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && Self.canSave(sessions)
     }
 
+    static func nameExists(_ name: String, in templates: [Self], excluding original: String? = nil) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return templates.contains { $0.name != original && $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }
+    }
+
     static func canSave(_ sessions: [SessionTemplate]) -> Bool {
         !sessions.isEmpty && WorkSchedule(sessions: sessions).isValid
     }
