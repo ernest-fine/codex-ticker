@@ -19,6 +19,11 @@ final class TrackerStore: ObservableObject {
     @Published private(set) var notificationTestStatus: String?
     @Published private(set) var workdays: Set<Workday> = Workday.standard
     @Published private(set) var schedule: WorkSchedule
+    @Published var lastScheduleTab: ScheduleDraft.Tab? {
+        didSet {
+            if demo == nil { defaults.set(lastScheduleTab?.rawValue, forKey: "lastScheduleTab") }
+        }
+    }
     @Published var sessionTemplates: [SavedSessionTemplate] = [] {
         didSet {
             if demo == nil, let encoded = try? JSONEncoder().encode(sessionTemplates) {
@@ -51,6 +56,9 @@ final class TrackerStore: ObservableObject {
         heroFocus = defaults.string(forKey: "heroFocus").flatMap(HeroFocus.init(rawValue:)) ?? .session
         targetDisplay = defaults.string(forKey: "weeklyTargetDisplay").flatMap(WeeklyTargetDisplay.init(rawValue:)) ?? .left
         demo = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--demo") }
+        if demo == nil {
+            lastScheduleTab = defaults.string(forKey: "lastScheduleTab").flatMap(ScheduleDraft.Tab.init(storedValue:))
+        }
         let savedSchedule = defaults.data(forKey: "workSchedule").flatMap {
             try? JSONDecoder().decode(WorkSchedule.self, from: $0)
         }
@@ -285,7 +293,8 @@ struct CodexTickerApp: App {
         )
         Window("Codex Ticker", id: "dashboard") {
             Dashboard(
-                data: store.data, schedule: store.schedule, sessionTemplates: $store.sessionTemplates,
+                data: store.data, schedule: store.schedule, lastScheduleTab: $store.lastScheduleTab,
+                sessionTemplates: $store.sessionTemplates,
                 workdays: store.workdays, changeSchedule: store.changeSchedule,
                 manualResetTarget: store.manualResetTargetDate, changeResetTarget: store.changeResetTarget,
                 refresh: store.refresh, targetDisplay: $store.targetDisplay,

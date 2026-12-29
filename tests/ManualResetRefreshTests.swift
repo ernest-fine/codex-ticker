@@ -43,6 +43,7 @@ struct ManualResetRefreshTests {
             try await refresh(store, fixture: fixture, observed: now, reset: original)
             store.heroFocus = .weekly
             store.targetDisplay = .used
+            store.lastScheduleTab = .schedule
             guard let selected = store.widgetSnapshot(at: Date()), selected.focus == .weekly,
                   selected.primary?.displayedAmount == 0.12 else {
                 throw Failure("The widget did not follow the dashboard before the next refresh.")
@@ -80,6 +81,9 @@ struct ManualResetRefreshTests {
             guard UserDefaults.standard.synchronize() else { throw Failure("Could not flush the test preferences.") }
         case "relaunch":
             try await refresh(store, fixture: fixture, observed: now.addingTimeInterval(4), reset: next)
+            let draft = ScheduleDraft()
+            draft.begin(store.schedule, workdays: store.workdays, lastTab: store.lastScheduleTab)
+            guard draft.tab == .schedule else { throw Failure("Relaunch lost the selected schedule tab.") }
             guard store.schedule.allDay, store.schedule.budgetPercent == 95,
                   store.data.pace?.sessions.isEmpty == true else {
                 throw Failure("Relaunch did not restore continuous pacing and the weekly target.")

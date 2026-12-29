@@ -2,8 +2,15 @@ import SwiftUI
 
 @MainActor
 final class ScheduleDraft: ObservableObject {
-    enum Tab: Hashable {
-        case workdays, sessions, budget
+    enum Tab: String {
+        case schedule, budget
+
+        init?(storedValue: String) {
+            switch storedValue {
+            case "workdays", "sessions": self = .schedule
+            default: self.init(rawValue: storedValue)
+            }
+        }
     }
 
     enum ApplyScope: Hashable {
@@ -15,7 +22,7 @@ final class ScheduleDraft: ObservableObject {
         case week
     }
 
-    @Published var tab: Tab = .workdays
+    @Published var tab: Tab = .schedule
     @Published var allDay = false
     @Published var budgetPercent = 100
     @Published var workdays = Workday.standard
@@ -45,8 +52,8 @@ final class ScheduleDraft: ObservableObject {
         return result
     }
 
-    func begin(_ schedule: WorkSchedule, workdays: Set<Workday>) {
-        tab = schedule.allDay ? .budget : .workdays
+    func begin(_ schedule: WorkSchedule, workdays: Set<Workday>, lastTab: Tab? = nil) {
+        tab = lastTab ?? (schedule.allDay ? .budget : .schedule)
         allDay = schedule.allDay
         budgetPercent = schedule.budgetPercent
         self.workdays = workdays
@@ -161,30 +168,35 @@ struct ScheduleEditor: View {
         }
 
         GraphiteSegments("Schedule settings", selection: $scheduleDraft.tab, options: [
-            ("Workdays", .workdays), ("Sessions", .sessions), ("Budget", .budget)
+            ("Schedule", .schedule), ("Budget", .budget)
         ], style: .tabs)
         .onChange(of: draft.tab) { focusedName = nil }
 
-        let readOnly = draft.allDay && draft.tab != .budget
-        VStack(alignment: .leading, spacing: 12) {
-            switch draft.tab {
-            case .workdays:
-                workdayFields
-            case .sessions:
-                sessionSettings
-            case .budget:
-                budgetFields
+        let readOnly = draft.allDay && draft.tab == .schedule
+        switch draft.tab {
+        case .schedule:
+            scrollingFields {
+                VStack(alignment: .leading, spacing: 12) {
+                    workdayFields
+                    Divider()
+                    sessionSettings
+                    Divider()
+                    DaysOffEditor(daysOff: $scheduleDraft.daysOff)
+                }
+                .disabled(readOnly)
+                .opacity(readOnly ? 0.6 : 1)
             }
+            .frame(height: 390)
+        case .budget:
+            VStack(alignment: .leading, spacing: 12) { budgetFields }
+                .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
         }
-        .frame(maxWidth: .infinity, minHeight: 240, maxHeight: 240, alignment: .topLeading)
-        .disabled(readOnly)
-        .opacity(readOnly ? 0.6 : 1)
 
         let scheduleToSave = draft.scheduleToSave
         if !scheduleToSave.isValid {
-            ValidationMessage(message: draft.tab == .sessions
+            ValidationMessage(message: draft.tab == .schedule
                 ? validationMessage(for: scheduleToSave)
-                : "Open Sessions to fix missing names or overlapping hours.")
+                : "Open Schedule to fix missing names or overlapping hours.")
         }
 
         Divider()
@@ -219,7 +231,11 @@ struct ScheduleEditor: View {
         } else if templateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             ValidationMessage(message: "Enter a template name.")
         }
-        VStack(alignment: .leading, spacing: 12) { sessionRows }.frame(height: 240)
+        VStack(alignment: .leading, spacing: 12) {
+            scrollingFields { sessionRows }
+            sessionActions
+        }
+        .frame(height: 240)
         if draft.sessions.isEmpty {
             ValidationMessage(message: "Add at least one session.")
         } else if !SavedSessionTemplate.canSave(draft.sessions) {
@@ -292,8 +308,6 @@ struct ScheduleEditor: View {
                 .accessibilityLabel(day.title)
             }
         }
-        Divider()
-        DaysOffEditor(daysOff: $scheduleDraft.daysOff)
     }
 
     @ViewBuilder
@@ -336,6 +350,22 @@ struct ScheduleEditor: View {
         }
 
         sessionRows
+        sessionActions
+    }
+
+    private func scrollingFields<Content: View>(@ViewBuilder _ content: @escaping () -> Content) -> some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                content().padding(3)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .onChange(of: addedSession, initial: true) { _, added in
+                guard let added else { return }
+                scroll.scrollTo(added, anchor: .center)
+                focusedName = added
+                addedSession = nil
+            }
+        }
     }
 
     @ViewBuilder private var sessionRows: some View {
@@ -344,22 +374,12 @@ struct ScheduleEditor: View {
                 .font(.callout)
                 .foregroundStyle(Graphite.muted)
         } else {
-            ScrollViewReader { scroll in
-                ScrollView {
-                    sessionFields(in: draft.sessionList)
-                        .padding(3)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .onChange(of: addedSession, initial: true) { _, added in
-                    guard let added else { return }
-                    scroll.scrollTo(added, anchor: .bottom)
-                    focusedName = added
-                    addedSession = nil
-                }
-            }
-            .id(draft.sessionList)
+            sessionFields(in: draft.sessionList)
+                .id(draft.sessionList)
         }
+    }
 
+    private var sessionActions: some View {
         HStack(spacing: 8) {
             Button {
                 addedSession = draft.addSession()
@@ -492,16 +512,14 @@ private struct DaysOffEditor: View {
     @Binding var daysOff: Set<DateComponents>
     @ViewState private var showingCalendar = false
 
-
     var body: some View {
         let calendar = WorkClock.calendar
         let today = calendar.startOfDay(for: .now)
         // Past dates still affect pacing within the current quota window.
-        let visibleRows = 2
         let upcoming = daysOff.compactMap { calendar.date(from: $0) }.filter { $0 >= today }.sorted()
         HStack {
             VStack(alignment: .leading, spacing: 3) {
-                Text(upcoming.count > visibleRows ? "Days off (\(upcoming.count))" : "Days off")
+                Text(upcoming.isEmpty ? "Days off" : "Days off (\(upcoming.count))")
                     .font(.headline)
                 Text("Skip a date without changing your weekly schedule.")
                     .font(.caption)
@@ -519,27 +537,24 @@ private struct DaysOffEditor: View {
             }
         }
         if !upcoming.isEmpty {
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(upcoming, id: \.self) { date in
-                        let label = date.formatted(.dateTime.weekday(.wide).day().month().year())
-                        HStack {
-                            Label(label, systemImage: "calendar")
-                                .font(.callout.weight(.medium))
-                            Spacer()
-                            Button {
-                                daysOff.remove(WorkClock.localDay(date))
-                            } label: {
-                                Image(systemName: "trash").font(.caption)
-                            }
-                            .graphiteButton(.danger)
-                            .accessibilityLabel("Remove day off on \(label)")
+            VStack(spacing: 0) {
+                ForEach(upcoming, id: \.self) { date in
+                    let label = date.formatted(.dateTime.weekday(.wide).day().month().year())
+                    HStack {
+                        Label(label, systemImage: "calendar")
+                            .font(.callout.weight(.medium))
+                        Spacer()
+                        Button {
+                            daysOff.remove(WorkClock.localDay(date))
+                        } label: {
+                            Image(systemName: "trash").font(.caption)
                         }
-                        .padding(.leading, 4)
+                        .graphiteButton(.danger)
+                        .accessibilityLabel("Remove day off on \(label)")
                     }
+                    .padding(.leading, 4)
                 }
             }
-            .frame(height: CGFloat(min(visibleRows, upcoming.count)) * Graphite.controlHeight)
         }
     }
 }

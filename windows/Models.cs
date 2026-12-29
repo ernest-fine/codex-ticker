@@ -100,12 +100,16 @@ internal sealed record ManualResetTarget(DateTimeOffset TargetAt, DateTimeOffset
         now < TargetAt && TargetAt < scheduledReset ? TargetAt : null;
 }
 
+// Keep the saved values for Workdays and Budget. Sessions used 1.
+internal enum ScheduleEditorTab { Schedule = 0, Budget = 2 }
+
 internal sealed record Preferences
 {
     public static IReadOnlyList<DayOfWeek> StandardWorkdays { get; } = Array.AsReadOnly<DayOfWeek>(
         [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday]);
 
     public WorkSchedule Schedule { get; init; } = WorkSchedule.Standard;
+    public ScheduleEditorTab? LastScheduleTab { get; init; }
     public SavedSessionTemplate[] SessionTemplates { get; init; } = [];
     public DayOfWeek[] Workdays { get; init; } = [.. StandardWorkdays];
     public DateOnly[] DaysOff { get; init; } = [];

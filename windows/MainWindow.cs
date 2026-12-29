@@ -611,9 +611,10 @@ internal sealed class MainWindow : Window
     private async Task EditScheduleAsync(XamlRoot xamlRoot)
     {
         var draft = new ScheduleDraft(preferences, CurrentTime());
-        if (await SettingsDialogs.EditScheduleAsync(xamlRoot, draft, CurrentTime, preferences.SessionTemplates,
-                templates => PreferencesChanged?.Invoke(preferences with { SessionTemplates = templates })))
-            PreferencesChanged?.Invoke(draft.ApplyTo(preferences));
+        bool save = await SettingsDialogs.EditScheduleAsync(xamlRoot, draft, CurrentTime, preferences.SessionTemplates,
+            templates => PreferencesChanged?.Invoke(preferences with { SessionTemplates = templates }));
+        var updated = draft.ApplyTo(preferences, save);
+        if (updated != preferences) PreferencesChanged?.Invoke(updated);
     }
 
     private async Task EditResetTargetAsync(XamlRoot xamlRoot)

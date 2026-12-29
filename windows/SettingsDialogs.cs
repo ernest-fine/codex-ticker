@@ -20,7 +20,7 @@ internal static class SettingsDialogs
         var tabs = new TabView
         {
             IsAddTabButtonVisible = false, CanDragTabs = false, CanReorderTabs = false,
-            Height = Math.Clamp(root.Size.Height - 300, 220, 360)
+            Height = Math.Clamp(root.Size.Height - 300, 220, 480)
         };
         AutomationProperties.SetName(tabs, "Schedule settings");
         var notice = Message();
@@ -41,9 +41,9 @@ internal static class SettingsDialogs
             {
                 var schedule = draft.ScheduleToSave;
                 var days = ScheduleDraft.Days.Where(day => !WorkSchedule.FromSessions(schedule.EntriesOn(day)).IsValid);
-                string section = draft.Scope == ScheduleScope.EntireWeek ? "Sessions"
-                    : $"Sessions for {string.Join(", ", days.Select(DayName))}";
-                message = $"Check {section}. Give each session a name and valid hours that don’t overlap.";
+                string section = draft.Scope == ScheduleScope.EntireWeek ? "your sessions"
+                    : $"sessions for {string.Join(", ", days.Select(DayName))}";
+                message = $"Check {section} in Schedule. Give each session a name and valid hours that don’t overlap.";
             }
             else if (draft.AllDay && !Equals(tabs.SelectedItem, budget))
                 message = "Turn off “I work all day” to edit your schedule.";
@@ -61,24 +61,29 @@ internal static class SettingsDialogs
             dialog.PrimaryButtonText = editing ? "Save template" : "Save";
         }
 
-        var sessions = ScheduleTab("Sessions", SessionFields(draft, templates, saveTemplates, Validate,
-            dialog, notice, SetTemplateMode, out var updateDays));
-        var workdays = ScheduleTab("Workdays", WorkdayFields(draft, now, updateDays));
-        tabs.TabItems.Add(workdays);
-        tabs.TabItems.Add(sessions);
+        var fields = new ContentControl
+        {
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = ScheduleFields(draft, now, templates, saveTemplates, Validate, dialog, notice, SetTemplateMode)
+        };
+        var scheduleTab = ScheduleTab("Schedule", fields);
+        tabs.TabItems.Add(scheduleTab);
         tabs.TabItems.Add(budget);
-        tabs.SelectedItem = draft.AllDay ? budget : workdays;
+        tabs.SelectedItem = draft.OpeningTab == ScheduleEditorTab.Budget ? budget : scheduleTab;
 
         void UpdateMode()
         {
             draft.AllDay = allDay.IsOn;
-            // Keep both tabs navigable so the saved schedule remains visible in all-day mode.
-            ((ScrollViewer)workdays.Content).IsEnabled = !draft.AllDay;
-            ((ScrollViewer)sessions.Content).IsEnabled = !draft.AllDay;
+            fields.IsEnabled = !draft.AllDay;
             Validate();
         }
         allDay.Toggled += (_, _) => UpdateMode();
-        tabs.SelectionChanged += (_, _) => Validate();
+        tabs.SelectionChanged += (_, _) =>
+        {
+            if (tabs.SelectedItem is TabViewItem selected)
+                draft.LastTab = Equals(selected, budget) ? ScheduleEditorTab.Budget : ScheduleEditorTab.Schedule;
+            Validate();
+        };
         UpdateMode();
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
@@ -143,9 +148,9 @@ internal static class SettingsDialogs
 
     private static string DayName(DayOfWeek day) => CultureInfo.CurrentCulture.DateTimeFormat.GetDayName(day);
 
-    private static StackPanel SessionFields(ScheduleDraft draft, SavedSessionTemplate[] savedTemplates,
+    private static StackPanel ScheduleFields(ScheduleDraft draft, Func<DateTimeOffset> now, SavedSessionTemplate[] savedTemplates,
         Action<SavedSessionTemplate[]> saveTemplates, Action validate, ContentDialog dialog, TextBlock notice,
-        Action<bool> setTemplateMode, out Action updateDays)
+        Action<bool> setTemplateMode)
     {
         var scheduleDraft = draft;
         SavedSessionTemplate? editing = null;
@@ -181,13 +186,19 @@ internal static class SettingsDialogs
         actions.Children.Add(add);
         actions.Children.Add(delete);
         actions.Children.Add(templates.TemplatesButton);
+        var dayButtons = new Dictionary<DayOfWeek, ToggleButton>();
+        var workdays = WorkdayFields(draft, UpdateDays);
+        var sessionsHeading = new TextBlock { Text = "Work sessions", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        var daysOff = DaysOffFields(draft, now);
+        body.Children.Add(workdays);
+        body.Children.Add(sessionsHeading);
         body.Children.Add(templateName);
         body.Children.Add(scope);
         body.Children.Add(dayBar);
         body.Children.Add(offDay);
         body.Children.Add(fields);
         body.Children.Add(actions);
-        var dayButtons = new Dictionary<DayOfWeek, ToggleButton>();
+        body.Children.Add(daysOff);
         Action<double>? layoutFields = null;
         body.SizeChanged += (_, args) =>
         {
@@ -209,7 +220,6 @@ internal static class SettingsDialogs
             SetMessage(offDay, draft.Scope == ScheduleScope.EditedDays && !draft.Workdays.Contains(draft.Day)
                 ? $"{DayName(draft.Day)} is excluded from your quota plan." : null);
         }
-        updateDays = UpdateDays;
 
         void Validate()
         {
@@ -240,6 +250,7 @@ internal static class SettingsDialogs
             bool isTemplate = editing is not null;
             delete.Visibility = templateName.Visibility = isTemplate ? Visibility.Visible : Visibility.Collapsed;
             scope.Visibility = templates.TemplatesButton.Visibility = isTemplate ? Visibility.Collapsed : Visibility.Visible;
+            workdays.Visibility = sessionsHeading.Visibility = daysOff.Visibility = scope.Visibility;
             bool wholeWeek = draft.Scope == ScheduleScope.EntireWeek;
             editedDays.IsChecked = !wholeWeek;
             entireWeek.IsChecked = wholeWeek;
@@ -444,7 +455,7 @@ internal static class SettingsDialogs
         return body;
     }
 
-    private static StackPanel WorkdayFields(ScheduleDraft draft, Func<DateTimeOffset> now, Action updateDays)
+    private static StackPanel WorkdayFields(ScheduleDraft draft, Action updateDays)
     {
         var body = new StackPanel { Spacing = 12 };
         body.Children.Add(new TextBlock { Text = "Regular workdays", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
@@ -464,7 +475,12 @@ internal static class SettingsDialogs
         }
         ArrangeDays(grid, 4, 2, 320);
         body.Children.Add(grid);
+        return body;
+    }
 
+    private static StackPanel DaysOffFields(ScheduleDraft draft, Func<DateTimeOffset> now)
+    {
+        var body = new StackPanel { Spacing = 12 };
         var picker = new CalendarDatePicker
         {
             Header = "Days off", PlaceholderText = "Add day off…",

@@ -14,8 +14,8 @@ In **Budget**, set your **Weekly usage target** from 1% to 100%. The default is 
 
 - The session headline shows how much of the opening session allowance you’ve used beside the target by now. The bar is green through the target, amber up to 10% over it, and red above that. The allowance includes unused quota from earlier shifts.
 - The tray icon shows a compact quota bar. Hover for the actual and target percentages, or click for the quota card. It follows **Session / Weekly** and **Used / Left** in the dashboard. Right-click the icon to open the dashboard or quit.
-- Choose your recurring days in **Workdays**. Under **Days off**, select a date to skip it without changing your regular week. Remove a date to include it again.
-- In **Sessions**, choose **Edited days** to set different hours for each day, or **Entire week** to apply one schedule to all seven days.
+- In **Edit schedule → Schedule**, choose your regular workdays and session hours. Choose **Edited days** to set different hours for each day, or **Entire week** to apply one schedule to all seven days.
+- Under **Days off**, select a date to skip it without changing your regular week. Remove a date to include it again.
 - **Set reset target** sets a planning deadline. Redeem the reset in Codex.
 - **Weekly quota** puts actual usage beside the target by now. The progress bar marks that target for the selected work days.
 - Choose **Session** or **Weekly** in the quota card. Use **Used** or **Left** to choose how the app shows quota and targets.
