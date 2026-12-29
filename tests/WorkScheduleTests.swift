@@ -131,10 +131,14 @@ struct WorkScheduleTests {
         let original = WorkSchedule.standard
         let holiday = DateComponents(year: 2027, month: 1, day: 1)
         draft.begin(original, workdays: [.monday])
-        precondition(draft.tab == .workdays)
+        precondition(draft.tab == .schedule)
+        for name in ["workdays", "sessions", "schedule"] {
+            precondition(ScheduleDraft.Tab(storedValue: name) == .schedule)
+        }
+        precondition(ScheduleDraft.Tab(storedValue: "budget") == .budget)
+        precondition(ScheduleDraft.Tab(storedValue: "unknown") == nil)
         draft.workdays.insert(.friday)
         draft.daysOff.insert(holiday)
-        draft.tab = .sessions
         draft.selectScope(.editedDays)
         draft.day = .friday
         let id = draft.sessions[0].id
@@ -142,21 +146,23 @@ struct WorkScheduleTests {
         draft.tab = .budget
         draft.budgetPercent = 95
         precondition(!draft.scheduleToSave.isValid, "Hidden invalid sessions still block Save")
-        draft.tab = .sessions
+        draft.tab = .schedule
         precondition(draft.day == .friday && draft.sessions[0].name.isEmpty)
         draft.setSessionField(\.name, to: "Focus", id: id, in: draft.sessionList)
-        draft.tab = .workdays
         let saved = draft.scheduleToSave
         precondition(saved.isValid && saved.sessions(on: .friday)[0].name == "Focus")
         precondition(draft.workdays == [.monday, .friday] && saved.daysOff == [holiday])
         precondition(saved.budgetPercent == 95)
 
         // Reopening after Cancel starts from the stored schedule.
-        draft.begin(original, workdays: [.monday])
+        draft.begin(original, workdays: [.monday], lastTab: draft.tab)
+        precondition(draft.tab == .schedule)
         precondition(draft.scheduleToSave == original && draft.workdays == [.monday])
         draft.allDay = true
         draft.begin(draft.scheduleToSave, workdays: [.monday])
         precondition(draft.tab == .budget && draft.allDay)
+        draft.begin(draft.scheduleToSave, workdays: [.monday], lastTab: .schedule)
+        precondition(draft.tab == .schedule && draft.allDay)
     }
 
     static func keepsDayEditsIndependent() throws {

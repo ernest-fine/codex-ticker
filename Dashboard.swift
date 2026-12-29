@@ -69,6 +69,7 @@ struct Dashboard: View {
 
     let data: DashboardData
     let schedule: WorkSchedule
+    @Binding var lastScheduleTab: ScheduleDraft.Tab?
     @Binding var sessionTemplates: [SavedSessionTemplate]
     let workdays: Set<Workday>
     let changeSchedule: (WorkSchedule, Set<Workday>) -> Void
@@ -133,6 +134,7 @@ struct Dashboard: View {
                 changeSchedule($0, $0.allDay ? workdays : sessionsDraft.workdays)
                 activeEditor = nil
             }
+            .onChange(of: sessionsDraft.tab) { lastScheduleTab = sessionsDraft.tab }
         case .resetTarget:
             if let quota = data.quota {
                 ResetTargetEditor(draft: resetTargetDraft, accountReset: quota.resetsAt,
@@ -144,7 +146,7 @@ struct Dashboard: View {
     private func openEditor(_ editor: Editor) {
         switch editor {
         case .sessions:
-            sessionsDraft.begin(schedule, workdays: workdays)
+            sessionsDraft.begin(schedule, workdays: workdays, lastTab: lastScheduleTab)
         case .resetTarget:
             guard let quota = data.quota else { return }
             let now = data.isDemo ? quota.observedAt : Date.now

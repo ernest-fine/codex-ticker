@@ -342,6 +342,16 @@ internal static class ScheduleChecks
         var original = JsonSerializer.Deserialize<Preferences>("{}")!;
         Assert(original.DaysOff.Length == 0, "Older profiles start without exceptions.");
         var draft = new ScheduleDraft(original, WindowStart);
+        Equal(ScheduleEditorTab.Schedule, draft.OpeningTab, "Default schedule tab");
+        foreach (int oldTab in new[] { 0, 1 })
+        {
+            var legacy = original with { AllDay = true, LastScheduleTab = (ScheduleEditorTab)oldTab };
+            Equal(ScheduleEditorTab.Schedule, new ScheduleDraft(legacy, WindowStart).OpeningTab,
+                "Workdays and Sessions both reopen on Schedule");
+        }
+        var allDay = original with { AllDay = true, LastScheduleTab = (ScheduleEditorTab)99 };
+        Equal(ScheduleEditorTab.Budget, new ScheduleDraft(allDay, WindowStart).OpeningTab,
+            "Unknown tab falls back to Budget in all-day mode");
         draft.Workdays.Remove(DayOfWeek.Monday);
         draft.DaysOff.Add(Monday.AddDays(2));
         draft.SelectScope(ScheduleScope.EditedDays);
@@ -358,8 +368,17 @@ internal static class ScheduleChecks
             original.Schedule.EntriesOn(DayOfWeek.Tuesday)[0] == session && original.BudgetPercent == 100,
             "Discarding the draft leaves the stored preferences untouched.");
 
+        draft.LastTab = ScheduleEditorTab.Schedule;
+        var cancelled = draft.ApplyTo(original, saveSchedule: false);
+        Equal(original with { LastScheduleTab = ScheduleEditorTab.Schedule }, cancelled, "Cancel keeps only the selected tab");
+        Equal(ScheduleEditorTab.Schedule, new ScheduleDraft(cancelled, WindowStart).OpeningTab, "Reopen after Cancel");
+        Equal(ScheduleEditorTab.Schedule, new ScheduleDraft(cancelled with { AllDay = true }, WindowStart).OpeningTab,
+            "All-day mode respects the selected tab");
+
+        draft.LastTab = ScheduleEditorTab.Budget;
         var latest = original with { ShowUsed = true, ResetTarget = new ManualResetTarget(Reset.AddHours(-1), Reset) };
         var saved = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(draft.ApplyTo(latest)))!;
+        Equal(ScheduleEditorTab.Budget, new ScheduleDraft(saved, WindowStart).OpeningTab, "Selected tab survives restart");
         Assert(!saved.Workdays.Contains(DayOfWeek.Monday), "Workday selection survives saving.");
         Equal(Monday.AddDays(2), saved.DaysOff.Single(), "Date exception survives saving");
         Equal("Focus", saved.Schedule.EntriesOn(DayOfWeek.Tuesday)[0].Name, "Session edit survives saving");

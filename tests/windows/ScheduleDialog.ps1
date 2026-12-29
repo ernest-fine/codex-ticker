@@ -37,12 +37,17 @@ function Select-TickerTab([string]$Name) {
     (Get-TickerPattern $Name ([SelectionItemPattern]::Pattern)).Select()
 }
 
+function Assert-TickerTab([string]$Name) {
+    $tab = Get-TickerPattern $Name ([SelectionItemPattern]::Pattern)
+    if (-not $tab.Current.IsSelected) { throw "Expected Edit schedule to open on '$Name'." }
+}
+
 # The packaged app runs in demo mode, with a fresh in-memory schedule.
 Invoke-TickerButton "Edit schedule"
+Assert-TickerTab "Schedule"
 $day = Get-TickerPattern "Saturday" ([TogglePattern]::Pattern)
 $before = $day.Current.ToggleState
 $day.Toggle()
-Select-TickerTab "Sessions"
 Invoke-TickerButton "Add session"
 Get-TickerPattern "Session 3 name" ([ValuePattern]::Pattern) | Out-Null
 Select-TickerTab "Budget"
@@ -50,31 +55,35 @@ Select-TickerTab "Budget"
 Invoke-TickerButton "Save"
 
 Invoke-TickerButton "Edit schedule"
+Assert-TickerTab "Budget"
+Select-TickerTab "Schedule"
 $day = Get-TickerPattern "Saturday" ([TogglePattern]::Pattern)
 if ($before -eq $day.Current.ToggleState) { throw "The workday edit was lost." }
-Select-TickerTab "Sessions"
 Get-TickerPattern "Session 3 name" ([ValuePattern]::Pattern) | Out-Null
 Select-TickerTab "Budget"
 $budget = Get-TickerPattern "Weekly usage target" ([RangeValuePattern]::Pattern)
 if ($budget.Current.Value -ne 95) { throw "The budget edit was lost." }
 $budget.SetValue(90)
+Select-TickerTab "Schedule"
 Invoke-TickerButton "Cancel"
 
 Invoke-TickerButton "Edit schedule"
+Assert-TickerTab "Schedule"
 Select-TickerTab "Budget"
 $budget = Get-TickerPattern "Weekly usage target" ([RangeValuePattern]::Pattern)
 if ($budget.Current.Value -ne 95) { throw "Cancel changed the saved budget." }
 (Get-TickerPattern "I work all day" ([TogglePattern]::Pattern)).Toggle()
 Invoke-TickerButton "Save"
 
-# A continuous plan should open on the editable Budget tab, with the saved hours intact.
+# The last selected tab was Budget when all-day mode was saved.
 Invoke-TickerButton "Edit schedule"
+Assert-TickerTab "Budget"
 $budget = Get-TickerPattern "Weekly usage target" ([RangeValuePattern]::Pattern)
 if ($budget.Current.Value -ne 95) { throw "All-day mode changed the saved budget." }
 $mode = Get-TickerPattern "I work all day" ([TogglePattern]::Pattern)
 if ($mode.Current.ToggleState -ne [ToggleState]::On) { throw "All-day mode was not saved." }
 $mode.Toggle()
-Select-TickerTab "Sessions"
+Select-TickerTab "Schedule"
 Get-TickerPattern "Session 3 name" ([ValuePattern]::Pattern) | Out-Null
 Invoke-TickerButton "Cancel"
 Write-Output "Schedule tabs saved together, Cancel preserved the budget and all-day mode retained sessions."

@@ -16,6 +16,8 @@ internal sealed class ScheduleDraft
     public ScheduleDraft(Preferences preferences, DateTimeOffset now)
     {
         editedSchedule = preferences.Schedule;
+        LastTab = preferences.LastScheduleTab == (ScheduleEditorTab)1
+            ? ScheduleEditorTab.Schedule : preferences.LastScheduleTab;
         Workdays = preferences.Workdays.ToHashSet();
         DaysOff = preferences.DaysOff.ToHashSet();
         AllDay = preferences.AllDay;
@@ -24,15 +26,20 @@ internal sealed class ScheduleDraft
         Day = Workdays.Contains(today) ? today : Days.FirstOrDefault(Workdays.Contains, today);
     }
 
+    public ScheduleEditorTab? LastTab { get; set; }
+    public ScheduleEditorTab OpeningTab => LastTab is { } tab && Enum.IsDefined(tab)
+        ? tab : AllDay ? ScheduleEditorTab.Budget : ScheduleEditorTab.Schedule;
     public HashSet<DayOfWeek> Workdays { get; }
     public HashSet<DateOnly> DaysOff { get; }
     public bool AllDay { get; set; }
     public int BudgetPercent { get; set; }
     public bool CanSave => AllDay || ScheduleToSave.IsValid;
 
-    // Merge only schedule settings into the latest preferences. A refresh may have retired a reset target.
-    public Preferences ApplyTo(Preferences current)
+    // Keep the tab on Cancel and merge into the latest preferences so a retired reset target stays cleared.
+    public Preferences ApplyTo(Preferences current, bool saveSchedule = true)
     {
+        current = current with { LastScheduleTab = LastTab };
+        if (!saveSchedule) return current;
         var updated = current with { AllDay = AllDay, BudgetPercent = BudgetPercent };
         if (AllDay) return updated;
         return updated with
